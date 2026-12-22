@@ -1,6 +1,8 @@
-# MDX Preview for Orca
+# orca-plugin-mdx-preview
 
-An AST-based, sandboxed, read-only `.mdx` previewer plugin for Orca.
+An AST-based, sandboxed, read-only `.mdx` previewer plugin (**MDX Preview**) for [Orca](https://github.com/stablyai/orca).
+
+Repository: <https://github.com/ohzw/orca-plugin-mdx-preview>
 
 ## Features
 
@@ -15,9 +17,22 @@ An AST-based, sandboxed, read-only `.mdx` previewer plugin for Orca.
 - **View Settings Popover**: Toggle layout preferences directly from the topbar **View** button without re-parsing or losing scroll position — Content width (`Readable` / `Wide` / `Full`), Tables (`Scroll` / `Wrap` / `Wide`), Code wrapping (`Scroll` / `Wrap`), Text size (`85%`–`130%` relative to Orca's editor typography with one-click `100%` Auto reset), Frontmatter (`Card` / `Collapsed` / `Hidden`), External JSX (`Detailed` / `Minimal` / `Hidden`), plus **Reset**. Settings persist per-plugin via guarded `localStorage` inside Orca's isolated frame partition (with silent in-memory fallback) so no extra plugin capabilities are required.
 - **Orca-Native Styling**: Adapts automatically to Orca's light/dark themes (`--orca-*` variables) and editor typography settings (`editor.readTypography` / `editor.typography.changed`).
 
+## Installation
+
+Install directly from GitHub via the Orca CLI:
+
+```sh
+orca plugin install https://github.com/ohzw/orca-plugin-mdx-preview --json
+```
+
+(Re-run with the `--approve <fingerprint>` flag printed by Orca to grant `sandboxed-ui` execution; this plugin requests no extra capabilities.)
+
 ## Development & Verification
 
 ```sh
+git clone https://github.com/ohzw/orca-plugin-mdx-preview.git
+cd orca-plugin-mdx-preview
+
 orca plugin validate . --json
 orca plugin check . --json
 orca plugin test . --json

@@ -4,6 +4,12 @@
   "name": "MDX Preview",
   "version": "0.1.0",
   "description": "AST-based, sandboxed read-only previewer for .mdx documents with YAML frontmatter, GFM, syntax highlighting, and interactive documentation components.",
+  "author": {
+    "name": "ohzw",
+    "url": "https://github.com/ohzw"
+  },
+  "repository": "https://github.com/ohzw/orca-plugin-mdx-preview",
+  "homepage": "https://github.com/ohzw/orca-plugin-mdx-preview",
   "engines": {
     "orca": ">=1.4.257"
   },

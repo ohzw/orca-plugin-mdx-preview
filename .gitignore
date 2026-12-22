@@ -1,2 +1,4 @@
 node_modules/
 .orca/
+.worktrees/
+.DS_Store

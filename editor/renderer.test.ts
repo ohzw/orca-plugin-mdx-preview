@@ -87,13 +87,13 @@ describe('GFM Markdown & code blocks', () => {
 
   test('wraps GFM and HTML tables in keyboard-scrollable region wrappers inside nested containers', () => {
     const source = [
-      '<Sheet>',
+      '<CustomPanel>',
       '',
       '| Col A | Col B |',
       '| --- | --- |',
       '| 1 | 2 |',
       '',
-      '</Sheet>',
+      '</CustomPanel>',
       '',
       '<Details title="Nested">',
       '',
@@ -158,7 +158,7 @@ describe('built-in MDX components & unknown JSX fallback', () => {
 
   test('renders unknown custom JSX components with hints, props, and recursive Markdown children', () => {
     const source = [
-      '<FunnelMap />',
+      '<DiagramWidget />',
       '',
       '<CustomChart metric="dau" range={{ days: 7 }} live>',
       '  Tracks **active users** via {metrics.dau}.',
@@ -168,7 +168,7 @@ describe('built-in MDX components & unknown JSX fallback', () => {
     ].join('\n')
 
     const { html } = renderMdx(source)
-    assert.match(html, /class="mdx-custom-component is-self-closing"[^>]*data-component-name="FunnelMap"/)
+    assert.match(html, /class="mdx-custom-component is-self-closing"[^>]*data-component-name="DiagramWidget"/)
     assert.match(html, /External component · not executed in AST preview/)
     assert.match(html, /class="mdx-custom-component has-children"[^>]*data-component-name="CustomChart"/)
     assert.match(html, /External component · AST preview/)
@@ -185,18 +185,18 @@ describe('built-in MDX components & unknown JSX fallback', () => {
   test('resolves static frontmatter.* paths safely and blocks prototype pollution', () => {
     const source = [
       '---',
-      'id: "02-05"',
-      'title: KPI Tree',
-      'tags: [kgi, kpi]',
+      'id: "doc-01"',
+      'title: Architecture Guide',
+      'tags: [docs, ast]',
       'meta:',
-      '  owner: Growth',
+      '  owner: Docs',
       '---',
       '',
-      '<Sheet id={frontmatter.id} title={frontmatter.title}>',
+      '<DocSection id={frontmatter.id} title={frontmatter.title}>',
       '  Document **{frontmatter.title}** owned by {frontmatter.meta.owner} ({frontmatter.tags}).',
       '',
       '  Unsafe or missing: {frontmatter.__proto__} {frontmatter.constructor} {frontmatter.prototype} {frontmatter.toString} {frontmatter.missing} {frontmatter.id + 1}',
-      '</Sheet>',
+      '</DocSection>',
       '',
       '<Callout title={frontmatter.title}>Resolved built-in title</Callout>'
     ].join('\n')
@@ -205,13 +205,13 @@ describe('built-in MDX components & unknown JSX fallback', () => {
     // Prop resolution on unknown and built-in components
     assert.match(html, /data-resolved-from="frontmatter\.id"/)
     assert.match(html, /title="Resolved from \{frontmatter\.id\}"/)
-    assert.match(html, />"02-05"</)
-    assert.match(html, />"KPI Tree"</)
-    assert.match(html, /class="mdx-callout-title">KPI Tree</)
+    assert.match(html, />"doc-01"</)
+    assert.match(html, />"Architecture Guide"</)
+    assert.match(html, /class="mdx-callout-title">Architecture Guide</)
     // Body expression resolution
-    assert.match(html, /data-frontmatter-expr="frontmatter\.title"[^>]*>KPI Tree</)
-    assert.match(html, /data-frontmatter-expr="frontmatter\.meta\.owner"[^>]*>Growth</)
-    assert.match(html, /data-frontmatter-expr="frontmatter\.tags"[^>]*>kgi, kpi</)
+    assert.match(html, /data-frontmatter-expr="frontmatter\.title"[^>]*>Architecture Guide</)
+    assert.match(html, /data-frontmatter-expr="frontmatter\.meta\.owner"[^>]*>Docs</)
+    assert.match(html, /data-frontmatter-expr="frontmatter\.tags"[^>]*>docs, ast</)
     // Prototype-pollution & complex expressions remain unevaluated chips
     assert.equal(resolveFrontmatterExpression('frontmatter.__proto__', doc.frontmatter), null)
     assert.equal(resolveFrontmatterExpression('frontmatter.constructor', doc.frontmatter), null)
