@@ -1,6 +1,6 @@
 export const MDX_PREVIEW_STYLES = `
 :root {
-  --mdx-font-sans: var(--orca-font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+  --mdx-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", Roboto, sans-serif;
   --mdx-font-mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
   --mdx-font-size: 15px;
   --mdx-code-size: 13px;

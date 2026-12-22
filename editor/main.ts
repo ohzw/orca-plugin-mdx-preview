@@ -1,6 +1,7 @@
 import { escapeHtml, renderMdx } from './renderer'
 import { MDX_PREVIEW_STYLES } from './styles'
 import { startPreview } from './sync'
+import { resolveProseSansFont } from './typography'
 import type { TocHeading } from './parser'
 
 interface EditorTypography {
@@ -20,10 +21,17 @@ function injectStyles(): void {
   document.head.append(style)
 }
 
+function syncProseSansFont(): void {
+  const root = document.documentElement
+  const orcaSans = getComputedStyle(root).getPropertyValue('--orca-font-sans')
+  root.style.setProperty('--mdx-font-sans', resolveProseSansFont(orcaSans))
+}
+
 function applyTheme(colorScheme: 'light' | 'dark'): void {
   document.documentElement.dataset.theme = colorScheme
   document.documentElement.classList.toggle('dark', colorScheme === 'dark')
   document.documentElement.classList.toggle('light', colorScheme === 'light')
+  syncProseSansFont()
 }
 
 function applyTypography(t: EditorTypography): void {
@@ -316,6 +324,7 @@ async function boot(): Promise<void> {
   void initTypography()
 
   const session = await startPreview()
+  syncProseSansFont()
   renderSource(session.value, false)
   session.onReplace((nextText) => {
     renderSource(nextText, true)
