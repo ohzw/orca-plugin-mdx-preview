@@ -1,6 +1,6 @@
 import { assert, describe, test } from 'orca/testing'
 import { parseMdxDocument } from './parser'
-import { classifyImageUrl, classifyUrl, renderMdx } from './renderer'
+import { classifyImageUrl, classifyUrl, renderMdx, resolveFrontmatterExpression } from './renderer'
 
 describe('frontmatter & ESM extraction', () => {
   test('parses YAML frontmatter into a metadata card', () => {
@@ -126,21 +126,105 @@ describe('built-in MDX components & unknown JSX fallback', () => {
     assert.match(html, /class="mdx-badge mdx-badge-info">Beta</)
   })
 
-  test('renders unknown custom JSX components with props and recursive Markdown children', () => {
+  test('renders unknown custom JSX components with hints, props, and recursive Markdown children', () => {
     const source = [
+      '<FunnelMap />',
+      '',
       '<CustomChart metric="dau" range={{ days: 7 }} live>',
       '  Tracks **active users** via {metrics.dau}.',
       '</CustomChart>'
     ].join('\n')
 
     const { html } = renderMdx(source)
+    assert.match(html, /data-component-name="FunnelMap"/)
+    assert.match(html, /External component · not executed in AST preview/)
     assert.match(html, /data-component-name="CustomChart"/)
+    assert.match(html, /External component · AST preview/)
     assert.match(html, /&lt;CustomChart&gt;/)
     assert.match(html, /metric/)
     assert.match(html, />"dau"</)
     assert.match(html, /range/)
     assert.match(html, /<strong>active users<\/strong>/)
     assert.match(html, /class="mdx-expr-chip"[^>]*>\{metrics\.dau\}</)
+  })
+
+  test('resolves static frontmatter.* paths safely and blocks prototype pollution', () => {
+    const source = [
+      '---',
+      'id: "02-05"',
+      'title: KPI Tree',
+      'tags: [kgi, kpi]',
+      'meta:',
+      '  owner: Growth',
+      '---',
+      '',
+      '<Sheet id={frontmatter.id} title={frontmatter.title}>',
+      '  Document **{frontmatter.title}** owned by {frontmatter.meta.owner} ({frontmatter.tags}).',
+      '',
+      '  Unsafe or missing: {frontmatter.__proto__} {frontmatter.constructor} {frontmatter.prototype} {frontmatter.toString} {frontmatter.missing} {frontmatter.id + 1}',
+      '</Sheet>',
+      '',
+      '<Callout title={frontmatter.title}>Resolved built-in title</Callout>'
+    ].join('\n')
+
+    const { html, doc } = renderMdx(source)
+    // Prop resolution on unknown and built-in components
+    assert.match(html, /data-resolved-from="frontmatter\.id"/)
+    assert.match(html, /title="Resolved from \{frontmatter\.id\}"/)
+    assert.match(html, />"02-05"</)
+    assert.match(html, />"KPI Tree"</)
+    assert.match(html, /class="mdx-callout-title">KPI Tree</)
+    // Body expression resolution
+    assert.match(html, /data-frontmatter-expr="frontmatter\.title"[^>]*>KPI Tree</)
+    assert.match(html, /data-frontmatter-expr="frontmatter\.meta\.owner"[^>]*>Growth</)
+    assert.match(html, /data-frontmatter-expr="frontmatter\.tags"[^>]*>kgi, kpi</)
+    // Prototype-pollution & complex expressions remain unevaluated chips
+    assert.equal(resolveFrontmatterExpression('frontmatter.__proto__', doc.frontmatter), null)
+    assert.equal(resolveFrontmatterExpression('frontmatter.constructor', doc.frontmatter), null)
+    assert.equal(resolveFrontmatterExpression('frontmatter.prototype', doc.frontmatter), null)
+    assert.equal(resolveFrontmatterExpression('frontmatter.toString', doc.frontmatter), null)
+    assert.equal(resolveFrontmatterExpression('frontmatter.meta.constructor', doc.frontmatter), null)
+    assert.equal(resolveFrontmatterExpression('frontmatter.id + 1', doc.frontmatter), null)
+    assert.match(html, /class="mdx-expr-chip"[^>]*>\{frontmatter\.__proto__\}</)
+    assert.match(html, /class="mdx-expr-chip"[^>]*>\{frontmatter\.constructor\}</)
+    assert.match(html, /class="mdx-expr-chip"[^>]*>\{frontmatter\.id \+ 1\}</)
+  })
+
+  test('renders safe inline SVG while blocking dangerous SVG tags, events, and URLs', () => {
+    const source = [
+      '<svg viewBox="0 0 200 80" width={200} height={80} onload="alert(1)" style="background:red">',
+      '  <defs>',
+      '    <linearGradient id="g1"><stop offset="0%" stopColor="#60a5fa" /></linearGradient>',
+      '  </defs>',
+      '  <rect x={4} y={4} width={192} height={72} rx={8} fill="url(#g1)" stroke="currentColor" strokeWidth={2} onclick="alert(2)" />',
+      '  <text x="100" y="44" textAnchor="middle" fill="currentColor">Safe SVG</text>',
+      '  <use href="#g1" />',
+      '  <use href="javascript:alert(3)" />',
+      '  <use xlink:href="https://evil.example/x.svg#p" />',
+      '  <rect x="0" y="0" width="10" height="10" fill="url(https://evil.example/a)" />',
+      '  <script>alert(4)</script>',
+      '  <foreignObject><div>XSS</div></foreignObject>',
+      '  <animate attributeName="x" from="0" to="10" />',
+      '  <image href="https://evil.example/track.png" />',
+      '</svg>'
+    ].join('\n')
+
+    const { html } = renderMdx(source)
+    assert.match(html, /class="mdx-svg-wrap"/)
+    assert.match(html, /<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 200 80" width="200" height="80">/)
+    assert.match(html, /<linearGradient id="g1"><stop offset="0%" stop-color="#60a5fa"><\/stop><\/linearGradient>/)
+    assert.match(html, /<rect x="4" y="4" width="192" height="72" rx="8" fill="url\(#g1\)" stroke="currentColor" stroke-width="2">/)
+    assert.match(html, /<text x="100" y="44" text-anchor="middle" fill="currentColor">Safe SVG<\/text>/)
+    assert.match(html, /<use href="#g1"><\/use>/)
+    assert.doesNotMatch(html, /onload=/i)
+    assert.doesNotMatch(html, /onclick=/i)
+    assert.doesNotMatch(html, /style=/i)
+    assert.doesNotMatch(html, /<script/i)
+    assert.doesNotMatch(html, /foreignObject/i)
+    assert.doesNotMatch(html, /<animate/i)
+    assert.doesNotMatch(html, /<image/i)
+    assert.doesNotMatch(html, /javascript:/i)
+    assert.doesNotMatch(html, /evil\.example/i)
   })
 
   test('suppresses pure JSX comments while rendering expressions safely', () => {

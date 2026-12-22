@@ -1276,11 +1276,18 @@ html[data-theme="dark"] .mdx-callout {
 
 .mdx-custom-component-header {
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 12px;
+  background: color-mix(in srgb, var(--orca-muted) 65%, var(--orca-card));
+}
+
+.mdx-custom-component-top {
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 8px 12px;
-  background: color-mix(in srgb, var(--orca-muted) 65%, var(--orca-card));
 }
 
 .mdx-custom-component-badge {
@@ -1297,6 +1304,16 @@ html[data-theme="dark"] .mdx-callout {
   font-family: inherit;
 }
 
+.mdx-custom-component-hint {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--orca-muted-foreground);
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--orca-card) 85%, transparent);
+  border: 1px solid var(--orca-border);
+}
+
 .mdx-custom-component-props {
   display: flex;
   flex-wrap: wrap;
@@ -1305,19 +1322,60 @@ html[data-theme="dark"] .mdx-callout {
 
 .mdx-prop-chip {
   display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
+  align-items: baseline;
+  padding: 2px 7px;
   border-radius: 5px;
   font-family: var(--mdx-font-mono);
   font-size: 11.5px;
+  line-height: 1.45;
   background: var(--orca-card);
   border: 1px solid var(--orca-border);
   color: var(--orca-muted-foreground);
+  max-width: 100%;
+  word-break: break-word;
 }
 
-.mdx-prop-key { color: var(--hljs-attr); }
+.mdx-prop-resolved {
+  border-color: color-mix(in srgb, var(--mdx-blue) 35%, var(--orca-border));
+  background: color-mix(in srgb, var(--mdx-blue) 6%, var(--orca-card));
+}
+
+.mdx-prop-key {
+  color: var(--hljs-attr);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .mdx-prop-str { color: var(--hljs-string); }
 .mdx-prop-val { color: var(--hljs-number); }
+
+.mdx-fm-resolved {
+  border-bottom: 1px dotted color-mix(in srgb, var(--mdx-blue) 55%, var(--orca-border));
+  padding: 0 1px;
+  border-radius: 2px;
+  transition: background 120ms ease;
+}
+
+.mdx-fm-resolved:hover {
+  background: color-mix(in srgb, var(--mdx-blue) 12%, transparent);
+}
+
+/* Inline SVG wrapper */
+.mdx-svg-wrap {
+  margin: 1.15em 0;
+  padding: 14px;
+  border-radius: var(--mdx-radius);
+  border: 1px solid var(--orca-border);
+  background: var(--orca-card);
+  overflow-x: auto;
+  text-align: center;
+}
+
+.mdx-svg-wrap svg {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+}
 
 .mdx-custom-component-body {
   padding: 12px 14px;

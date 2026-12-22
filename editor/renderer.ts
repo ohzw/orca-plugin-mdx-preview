@@ -29,6 +29,13 @@ export interface ParsedProp {
   stringValue?: string
   boolValue?: boolean
   rawExpression?: string
+  resolvedFrom?: string
+}
+
+export interface ResolvedFrontmatterValue {
+  expr: string
+  display: string
+  value: unknown
 }
 
 const SAFE_HTML_TAGS = new Set([
@@ -115,8 +122,152 @@ const BLOCKED_TAGS = new Set([
   'noscript',
   'frame',
   'frameset',
-  'svg',
+  'foreignobject',
+  'animate',
+  'animatetransform',
+  'animatemotion',
+  'set',
+  'handler',
+  'listener',
   'math'
+])
+
+const SVG_TAG_CANONICAL: Record<string, string> = {
+  svg: 'svg',
+  g: 'g',
+  defs: 'defs',
+  symbol: 'symbol',
+  use: 'use',
+  title: 'title',
+  desc: 'desc',
+  clippath: 'clipPath',
+  mask: 'mask',
+  pattern: 'pattern',
+  marker: 'marker',
+  lineargradient: 'linearGradient',
+  radialgradient: 'radialGradient',
+  stop: 'stop',
+  path: 'path',
+  circle: 'circle',
+  ellipse: 'ellipse',
+  rect: 'rect',
+  line: 'line',
+  polyline: 'polyline',
+  polygon: 'polygon',
+  text: 'text',
+  tspan: 'tspan',
+  textpath: 'textPath'
+}
+
+const SVG_ATTR_CANONICAL: Record<string, string> = {
+  viewbox: 'viewBox',
+  preserveaspectratio: 'preserveAspectRatio',
+  strokewidth: 'stroke-width',
+  'stroke-width': 'stroke-width',
+  strokelinecap: 'stroke-linecap',
+  'stroke-linecap': 'stroke-linecap',
+  strokelinejoin: 'stroke-linejoin',
+  'stroke-linejoin': 'stroke-linejoin',
+  strokedasharray: 'stroke-dasharray',
+  'stroke-dasharray': 'stroke-dasharray',
+  strokedashoffset: 'stroke-dashoffset',
+  'stroke-dashoffset': 'stroke-dashoffset',
+  strokeopacity: 'stroke-opacity',
+  'stroke-opacity': 'stroke-opacity',
+  fillopacity: 'fill-opacity',
+  'fill-opacity': 'fill-opacity',
+  fillrule: 'fill-rule',
+  'fill-rule': 'fill-rule',
+  cliprule: 'clip-rule',
+  'clip-rule': 'clip-rule',
+  clippath: 'clip-path',
+  'clip-path': 'clip-path',
+  textanchor: 'text-anchor',
+  'text-anchor': 'text-anchor',
+  dominantbaseline: 'dominant-baseline',
+  'dominant-baseline': 'dominant-baseline',
+  fontsize: 'font-size',
+  'font-size': 'font-size',
+  fontweight: 'font-weight',
+  'font-weight': 'font-weight',
+  fontfamily: 'font-family',
+  'font-family': 'font-family',
+  letterspacing: 'letter-spacing',
+  'letter-spacing': 'letter-spacing',
+  gradientunits: 'gradientUnits',
+  'gradient-units': 'gradientUnits',
+  gradienttransform: 'gradientTransform',
+  'gradient-transform': 'gradientTransform',
+  patternunits: 'patternUnits',
+  'pattern-units': 'patternUnits',
+  markerwidth: 'markerWidth',
+  'marker-width': 'markerWidth',
+  markerheight: 'markerHeight',
+  'marker-height': 'markerHeight',
+  markerunits: 'markerUnits',
+  'marker-units': 'markerUnits',
+  markerstart: 'marker-start',
+  'marker-start': 'marker-start',
+  markermid: 'marker-mid',
+  'marker-mid': 'marker-mid',
+  markerend: 'marker-end',
+  'marker-end': 'marker-end',
+  refx: 'refX',
+  refy: 'refY',
+  orient: 'orient',
+  spreadmethod: 'spreadMethod',
+  stopcolor: 'stop-color',
+  'stop-color': 'stop-color',
+  stopopacity: 'stop-opacity',
+  'stop-opacity': 'stop-opacity',
+  offset: 'offset',
+  x: 'x',
+  y: 'y',
+  x1: 'x1',
+  y1: 'y1',
+  x2: 'x2',
+  y2: 'y2',
+  dx: 'dx',
+  dy: 'dy',
+  cx: 'cx',
+  cy: 'cy',
+  r: 'r',
+  rx: 'rx',
+  ry: 'ry',
+  width: 'width',
+  height: 'height',
+  d: 'd',
+  points: 'points',
+  transform: 'transform',
+  fill: 'fill',
+  stroke: 'stroke',
+  opacity: 'opacity',
+  mask: 'mask',
+  id: 'id',
+  role: 'role',
+  'aria-label': 'aria-label',
+  'aria-hidden': 'aria-hidden',
+  xmlns: 'xmlns'
+}
+
+const SVG_URL_REF_ATTRS = new Set([
+  'fill',
+  'stroke',
+  'clip-path',
+  'mask',
+  'marker-start',
+  'marker-mid',
+  'marker-end'
+])
+
+const FORBIDDEN_FM_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+  '__defineGetter__',
+  '__defineSetter__',
+  '__lookupGetter__',
+  '__lookupSetter__'
 ])
 
 const SAFE_HTML_ATTRS = new Set([
@@ -258,7 +409,56 @@ function renderSvgIcon(name: string): string {
   }
 }
 
-function parseProps(attributes?: MdxAttribute[]): ParsedProp[] {
+function formatResolvedFrontmatterScalar(value: unknown): string | null {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  if (value instanceof Date) return value.toISOString().slice(0, 10)
+  if (Array.isArray(value) && value.length <= 8) {
+    const formatted: string[] = []
+    for (const item of value) {
+      if (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean') {
+        formatted.push(String(item))
+      } else {
+        return null
+      }
+    }
+    return formatted.join(', ')
+  }
+  return null
+}
+
+/**
+ * Safely resolves simple dot-separated `frontmatter.foo.bar` property paths against parsed YAML
+ * frontmatter without eval and with strict prototype-pollution guards.
+ */
+export function resolveFrontmatterExpression(
+  expr: string,
+  frontmatter: FrontmatterData | null
+): ResolvedFrontmatterValue | null {
+  if (!frontmatter || !frontmatter.data) return null
+  const trimmed = expr.trim()
+  if (!/^frontmatter(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+$/.test(trimmed)) {
+    return null
+  }
+  const segments = trimmed.split('.').slice(1)
+  let current: unknown = frontmatter.data
+  for (const key of segments) {
+    if (FORBIDDEN_FM_KEYS.has(key)) return null
+    if (typeof current !== 'object' || current === null || Array.isArray(current)) {
+      return null
+    }
+    if (!Object.prototype.hasOwnProperty.call(current, key)) {
+      return null
+    }
+    current = (current as Record<string, unknown>)[key]
+  }
+  if (current === null || current === undefined) return null
+  const display = formatResolvedFrontmatterScalar(current)
+  if (display === null) return null
+  return { expr: trimmed, display, value: current }
+}
+
+function parseProps(attributes?: MdxAttribute[], frontmatter: FrontmatterData | null = null): ParsedProp[] {
   if (!Array.isArray(attributes)) return []
   const result: ParsedProp[] = []
   for (const attr of attributes) {
@@ -304,6 +504,18 @@ function parseProps(attributes?: MdxAttribute[]): ParsedProp[] {
         kind: 'string',
         stringValue: strMatch[1] ?? strMatch[2] ?? strMatch[3] ?? '',
         rawExpression: raw
+      })
+      continue
+    }
+    // Safely resolve static `frontmatter.foo` references without eval
+    const fmResolved = resolveFrontmatterExpression(raw, frontmatter)
+    if (fmResolved) {
+      result.push({
+        name: attr.name,
+        kind: 'string',
+        stringValue: fmResolved.display,
+        rawExpression: raw,
+        resolvedFrom: fmResolved.expr
       })
       continue
     }
@@ -381,6 +593,9 @@ function formatPropChip(prop: ParsedProp): string {
     return `<span class="mdx-prop-chip"><span class="mdx-prop-key">${escapeHtml(prop.name)}</span>=<span class="mdx-prop-val">{${prop.boolValue ? 'true' : 'false'}}</span></span>`
   }
   if (prop.kind === 'string') {
+    if (prop.resolvedFrom) {
+      return `<span class="mdx-prop-chip mdx-prop-resolved" data-resolved-from="${escapeHtml(prop.resolvedFrom)}" title="Resolved from {${escapeHtml(prop.resolvedFrom)}}"><span class="mdx-prop-key">${escapeHtml(prop.name)}</span>=<span class="mdx-prop-str">"${escapeHtml(prop.stringValue ?? '')}"</span></span>`
+    }
     return `<span class="mdx-prop-chip"><span class="mdx-prop-key">${escapeHtml(prop.name)}</span>=<span class="mdx-prop-str">"${escapeHtml(prop.stringValue ?? '')}"</span></span>`
   }
   return `<span class="mdx-prop-chip"><span class="mdx-prop-key">${escapeHtml(prop.name)}</span>=<span class="mdx-prop-val">{${escapeHtml(prop.rawExpression ?? '')}}</span></span>`
@@ -632,6 +847,7 @@ interface RenderContext {
   tabsCounter: number
   footnoteOrder: string[]
   footnoteIndex: Map<string, number>
+  inSvg: boolean
 }
 
 function renderChildren(nodes: MdastNode[] | undefined, ctx: RenderContext): string {
@@ -750,7 +966,8 @@ function isBlockLevelJsxName(name?: string | null): boolean {
     lower === 'article' ||
     lower === 'aside' ||
     lower === 'blockquote' ||
-    lower === 'hr'
+    lower === 'hr' ||
+    lower === 'svg'
   ) {
     return true
   }
@@ -774,7 +991,7 @@ function renderTabs(node: MdastNode, props: ParsedProp[], ctx: RenderContext): s
   }
 
   const panes = panesSource.map((pane, idx) => {
-    const paneProps = parseProps(pane.attributes)
+    const paneProps = parseProps(pane.attributes, ctx.doc.frontmatter)
     const value = getPropString(paneProps, 'value')
     const label =
       getPropString(paneProps, 'label', 'title', 'name') ??
@@ -831,7 +1048,7 @@ function renderSteps(node: MdastNode, ctx: RenderContext): string {
   if (stepElements.length > 0) {
     const itemsHtml = stepElements
       .map((step, idx) => {
-        const sProps = parseProps(step.attributes)
+        const sProps = parseProps(step.attributes, ctx.doc.frontmatter)
         const title = getPropString(sProps, 'title', 'label', 'heading')
         const body = renderChildren(step.children, ctx)
         return (
@@ -1007,6 +1224,84 @@ function renderHtmlElement(
   return `<${tagName}${attrStr}>${inner}</${tagName}>`
 }
 
+function sanitizeSvgAttrValue(canonicalAttr: string, rawValue: string): string | null {
+  const cleaned = rawValue.replace(/[\u0000-\u001F\u007F]+/g, '').trim()
+  if (!cleaned) return null
+  if (/(?:javascript|vbscript|data)\s*:|expression\s*\(/i.test(cleaned)) {
+    return null
+  }
+  if (canonicalAttr === 'xmlns') {
+    return cleaned === 'http://www.w3.org/2000/svg' ? cleaned : null
+  }
+  if (canonicalAttr === 'href') {
+    return /^#[A-Za-z_][A-Za-z0-9_.:-]*$/.test(cleaned) ? cleaned : null
+  }
+  if (SVG_URL_REF_ATTRS.has(canonicalAttr) && /url\s*\(/i.test(cleaned)) {
+    return /^url\(\s*#[A-Za-z_][A-Za-z0-9_.:-]*\s*\)$/i.test(cleaned) ? cleaned : null
+  }
+  return cleaned
+}
+
+function renderSvgElement(
+  lowerTag: string,
+  node: MdastNode,
+  props: ParsedProp[],
+  ctx: RenderContext
+): string {
+  const canonicalTag = SVG_TAG_CANONICAL[lowerTag]
+  if (!canonicalTag) return ''
+
+  const attrParts: string[] = []
+  const seenAttrs = new Set<string>()
+  for (const prop of props) {
+    if (prop.kind === 'spread') continue
+    const lowerName = prop.name.toLowerCase()
+    if (lowerName.startsWith('on') || lowerName === 'style') continue
+
+    let canonicalAttr: string | undefined
+    if (lowerName === 'href' || lowerName === 'xlink:href' || lowerName === 'xlinkhref') {
+      canonicalAttr = 'href'
+    } else {
+      canonicalAttr = SVG_ATTR_CANONICAL[lowerName]
+    }
+    if (!canonicalAttr || seenAttrs.has(canonicalAttr)) continue
+
+    let valueStr: string | null = null
+    if (prop.kind === 'string' && prop.stringValue !== undefined) {
+      valueStr = prop.stringValue
+    } else if (
+      prop.kind === 'expression' &&
+      prop.rawExpression !== undefined &&
+      /^-?\d+(?:\.\d+)?$/.test(prop.rawExpression.trim())
+    ) {
+      valueStr = prop.rawExpression.trim()
+    } else if (prop.kind === 'boolean' && canonicalAttr === 'aria-hidden') {
+      valueStr = prop.boolValue ? 'true' : 'false'
+    }
+
+    if (valueStr === null) continue
+    const sanitized = sanitizeSvgAttrValue(canonicalAttr, valueStr)
+    if (sanitized === null) continue
+
+    seenAttrs.add(canonicalAttr)
+    attrParts.push(`${canonicalAttr}="${escapeHtml(sanitized)}"`)
+  }
+
+  if (canonicalTag === 'svg' && !seenAttrs.has('xmlns')) {
+    attrParts.unshift('xmlns="http://www.w3.org/2000/svg"')
+  }
+
+  const childCtx: RenderContext = ctx.inSvg ? ctx : { ...ctx, inSvg: true }
+  const inner = renderChildren(node.children, childCtx)
+  const attrStr = attrParts.length > 0 ? ` ${attrParts.join(' ')}` : ''
+  const svgHtml = `<${canonicalTag}${attrStr}>${inner}</${canonicalTag}>`
+
+  if (canonicalTag === 'svg' && !ctx.inSvg) {
+    return `<div class="mdx-svg-wrap">${svgHtml}</div>`
+  }
+  return svgHtml
+}
+
 function renderUnknownComponent(
   tagName: string,
   node: MdastNode,
@@ -1020,7 +1315,7 @@ function renderUnknownComponent(
 
   if (isInline) {
     return (
-      `<span class="mdx-inline-component" data-component-name="${escapeHtml(tagName)}">` +
+      `<span class="mdx-inline-component" data-component-name="${escapeHtml(tagName)}" title="External JSX component (not executed in AST preview)">` +
       `<span class="mdx-inline-component-tag">&lt;${escapeHtml(tagName)}</span>` +
       (propChips ? `<span class="mdx-inline-component-props">${propChips}</span>` : '') +
       (bodyHtml
@@ -1030,10 +1325,20 @@ function renderUnknownComponent(
     )
   }
 
+  const hintText = hasChildren
+    ? 'External component · AST preview'
+    : 'External component · not executed in AST preview'
+  const hintTitle = hasChildren
+    ? 'External JSX component: children are rendered, but external component code is not executed in AST preview.'
+    : 'External JSX component: external code is not executed in sandboxed AST preview.'
+
   return (
-    `<div class="mdx-custom-component" data-component-name="${escapeHtml(tagName)}">` +
+    `<div class="mdx-custom-component${hasChildren ? ' has-children' : ' is-self-closing'}" data-component-name="${escapeHtml(tagName)}">` +
     `<div class="mdx-custom-component-header">` +
+    `<div class="mdx-custom-component-top">` +
     `<span class="mdx-custom-component-badge">${renderSvgIcon('component')}<code>&lt;${escapeHtml(tagName)}${hasChildren ? '' : ' /'}&gt;</code></span>` +
+    `<span class="mdx-custom-component-hint" title="${escapeHtml(hintTitle)}">${escapeHtml(hintText)}</span>` +
+    `</div>` +
     (propChips ? `<div class="mdx-custom-component-props">${propChips}</div>` : '') +
     `</div>` +
     (bodyHtml ? `<div class="mdx-custom-component-body">${bodyHtml}</div>` : '') +
@@ -1049,10 +1354,32 @@ function renderJsxElement(node: MdastNode, isInline: boolean, ctx: RenderContext
   }
 
   const lower = name.toLowerCase()
-  const props = parseProps(node.attributes)
+  const props = parseProps(node.attributes, ctx.doc.frontmatter)
 
-  // Always block dangerous HTML tags regardless of casing
+  // Always block dangerous HTML/SVG tags regardless of casing
   if (BLOCKED_TAGS.has(lower)) {
+    return ''
+  }
+
+  // Safe inline SVG subtree handling
+  if (lower === 'svg' || ctx.inSvg) {
+    if (lower in SVG_TAG_CANONICAL) {
+      return renderSvgElement(lower, node, props, ctx)
+    }
+    if (lower === 'a') {
+      const href = getPropString(props, 'href', 'xlink:href', 'xlinkHref') ?? ''
+      const title = getPropString(props, 'title')
+      const inner = renderChildren(node.children, ctx)
+      const classified = classifyUrl(href)
+      if (classified.kind === 'external') {
+        return `<a href="${escapeHtml(classified.url)}" data-external-url="${escapeHtml(classified.url)}" rel="noopener noreferrer"${title ? ` title="${escapeHtml(title)}"` : ''}>${inner}</a>`
+      }
+      if (classified.kind === 'anchor') {
+        return `<a href="${escapeHtml(classified.url)}" data-anchor-target="${escapeHtml(classified.targetId)}"${title ? ` title="${escapeHtml(title)}"` : ''}>${inner}</a>`
+      }
+      return inner
+    }
+    // Drop unrecognized or unsafe elements inside <svg> (e.g. <image>, <foreignObject>)
     return ''
   }
 
@@ -1135,13 +1462,27 @@ function renderJsxElement(node: MdastNode, isInline: boolean, ctx: RenderContext
   return renderUnknownComponent(name, node, props, isInline, ctx)
 }
 
-function renderExpression(value: string, isFlow: boolean): string {
+function renderExpression(value: string, isFlow: boolean, ctx: RenderContext): string {
   const trimmed = value.trim()
   // Pure JSX comment {/* ... */} — suppress silently as in standard MDX
   if (/^\/\*[\s\S]*\*\/$/.test(trimmed)) {
     return ''
   }
   if (!trimmed) return ''
+
+  const fmResolved = resolveFrontmatterExpression(trimmed, ctx.doc.frontmatter)
+  if (fmResolved) {
+    if (ctx.inSvg) {
+      return escapeHtml(fmResolved.display)
+    }
+    const inline = `<span class="mdx-fm-resolved" data-frontmatter-expr="${escapeHtml(fmResolved.expr)}" title="Resolved from {${escapeHtml(fmResolved.expr)}}">${escapeHtml(fmResolved.display)}</span>`
+    return isFlow ? `<p class="mdx-fm-resolved-block">${inline}</p>` : inline
+  }
+
+  if (ctx.inSvg) {
+    return ''
+  }
+
   if (isFlow) {
     return (
       `<div class="mdx-expr-block" title="MDX expression (not evaluated)">` +
@@ -1181,6 +1522,9 @@ function renderNode(node: MdastNode, ctx: RenderContext): string {
 
     case 'paragraph': {
       const children = node.children ?? []
+      if (ctx.inSvg) {
+        return renderChildren(children, ctx)
+      }
       const meaningful = children.filter(
         (c) => !(c.type === 'text' && (c.value ?? '').trim() === '')
       )
@@ -1346,10 +1690,10 @@ function renderNode(node: MdastNode, ctx: RenderContext): string {
       return renderJsxElement(node, true, ctx)
 
     case 'mdxFlowExpression':
-      return renderExpression(node.value ?? '', true)
+      return renderExpression(node.value ?? '', true, ctx)
 
     case 'mdxTextExpression':
-      return renderExpression(node.value ?? '', false)
+      return renderExpression(node.value ?? '', false, ctx)
 
     case 'html':
       return renderRawHtmlFallback(node.value ?? '')
@@ -1403,7 +1747,8 @@ export function renderMdxDocument(doc: ParsedMdxDocument): string {
     doc,
     tabsCounter: 0,
     footnoteOrder: [],
-    footnoteIndex: new Map()
+    footnoteIndex: new Map(),
+    inSvg: false
   }
 
   const errorBanner = renderParseErrorBanner(doc)

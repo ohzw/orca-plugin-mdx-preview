@@ -21,7 +21,7 @@ export const releaseChannel = 'stable'
 
 Welcome to **MDX Preview** — a read-only, zero-`eval` previewer built for Orca. Press <Kbd>Cmd</Kbd> + <Kbd>K</Kbd> in Orca or jump to [Component Showcase](#component-showcase) to explore interactive blocks.
 
-You can also read the [MDX Specification](https://mdxjs.com/docs/) or inspect an inline expression such as {releaseChannel} and {2026 - 2020} without executing arbitrary code.[^1]
+You can also read the [MDX Specification](https://mdxjs.com/docs/), reference YAML frontmatter statically like **{frontmatter.title}** (<Badge variant="info">{frontmatter.status}</Badge>), or inspect unevaluated inline expressions such as {releaseChannel} and {2026 - 2020} without executing arbitrary code.[^1]
 
 <Callout type="tip" title="Zero-eval Sandbox">
   All MDX, GFM, YAML frontmatter, and JSX tags are parsed into a static AST (`unified` + `remark-mdx`). Neither `eval()` nor external network fetches ever run.
@@ -107,7 +107,7 @@ export async function startPreview() {
   <Card title="Orca Plugin Docs" description="Learn how sandboxed custom editors sync documents." href="https://orca.stably.ai" icon="📘">
     Uses `orca.document.session()` in read-only mode.
   </Card>
-  <Card title="Graceful Fallback" description="Syntax errors never blank the preview." href="#assets-and-custom-jsx" icon="🛡️">
+  <Card title="Graceful Fallback" description="Syntax errors never blank the preview." href="#assets-inline-svg-and-custom-jsx" icon="🛡️">
     Unclosed JSX tags fall back to GFM Markdown with line & column diagnostics.
   </Card>
 </Cards>
@@ -116,13 +116,32 @@ export async function startPreview() {
   Inside `<Details>`, **Markdown formatting**, `inline code`, and nested blocks all render recursively.
 </Details>
 
-## Assets and Custom JSX
+## Assets, Inline SVG, and Custom JSX
+
+<svg viewBox="0 0 640 112" width="640" height="112" role="img" aria-label="MDX AST pipeline diagram">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" opacity="0.6" />
+    </marker>
+  </defs>
+  <rect x="16" y="24" width="160" height="64" rx="10" fill="none" stroke="currentColor" strokeWidth="1.5" opacity="0.55" />
+  <text x="96" y="52" textAnchor="middle" fill="currentColor" fontSize="14" fontWeight="600">.mdx Source</text>
+  <text x="96" y="72" textAnchor="middle" fill="currentColor" fontSize="11" opacity="0.7">YAML + GFM + JSX</text>
+  <line x1="176" y1="56" x2="232" y2="56" stroke="currentColor" strokeWidth="1.5" opacity="0.6" markerEnd="url(#arrow)" />
+  <rect x="240" y="24" width="160" height="64" rx="10" fill="none" stroke="#60a5fa" strokeWidth="1.75" />
+  <text x="320" y="52" textAnchor="middle" fill="currentColor" fontSize="14" fontWeight="600">remark-mdx AST</text>
+  <text x="320" y="72" textAnchor="middle" fill="currentColor" fontSize="11" opacity="0.7">Zero eval · Sandboxed</text>
+  <line x1="400" y1="56" x2="456" y2="56" stroke="currentColor" strokeWidth="1.5" opacity="0.6" markerEnd="url(#arrow)" />
+  <rect x="464" y="24" width="160" height="64" rx="10" fill="none" stroke="#34d399" strokeWidth="1.75" />
+  <text x="544" y="52" textAnchor="middle" fill="currentColor" fontSize="14" fontWeight="600">Orca Preview</text>
+  <text x="544" y="72" textAnchor="middle" fill="currentColor" fontSize="11" opacity="0.7">Sanitized HTML + SVG</text>
+</svg>
 
 ![Architecture diagram showing AST pipeline](./images/ast-pipeline.png)
 
 ![Remote preview banner](https://example.com/assets/mdx-banner.png)
 
-<CustomChart metric="dau" range={{ days: 30 }} interactive>
+<CustomChart title={frontmatter.title} metric="dau" range={{ days: 30 }} interactive>
   Unknown JSX components still render their **Markdown children** and nested tags cleanly:
 
   - Metric: `dau`
