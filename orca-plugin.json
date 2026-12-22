@@ -1,0 +1,25 @@
+{
+  "manifestVersion": 2,
+  "id": "mdx-preview",
+  "name": "MDX Preview",
+  "version": "0.1.0",
+  "description": "Edits .mdx-preview files.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "sandboxed-ui",
+  "pluginApi": 1,
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "mdx-preview",
+        "title": "MDX Preview",
+        "extensions": [
+          ".mdx-preview"
+        ],
+        "entry": "editor/main.ts",
+        "frame": "isolated"
+      }
+    ]
+  }
+}
