@@ -1,7 +1,7 @@
 import { escapeHtml, renderMdx } from './renderer'
 import { MDX_PREVIEW_STYLES } from './styles'
 import { startPreview } from './sync'
-import { resolveProseSansFont } from './typography'
+import { resolveMarkdownFontSize, resolveProseSansFont } from './typography'
 import type { TocHeading } from './parser'
 
 interface EditorTypography {
@@ -39,17 +39,8 @@ function applyTypography(t: EditorTypography): void {
   if (t.cssFontFamily) {
     root.style.setProperty('--mdx-font-mono', t.cssFontFamily)
   }
-  if (typeof t.fontSize === 'number' && Number.isFinite(t.fontSize)) {
-    const bodySize = Math.min(22, Math.max(13, Math.round(t.fontSize * 1.07)))
-    const codeSize = Math.min(20, Math.max(11, Math.round(t.fontSize * 0.94)))
-    root.style.setProperty('--mdx-font-size', `${bodySize}px`)
-    root.style.setProperty('--mdx-code-size', `${codeSize}px`)
-  }
-  if (typeof t.lineHeight === 'number' && Number.isFinite(t.lineHeight) && t.lineHeight > 1) {
-    const ratio = t.lineHeight > 3 ? t.lineHeight / Math.max(12, t.fontSize || 14) : t.lineHeight
-    const clampedCodeLh = Math.min(2.1, Math.max(1.35, ratio))
-    root.style.setProperty('--mdx-code-line-height', clampedCodeLh.toFixed(2))
-  }
+  const bodySize = resolveMarkdownFontSize(t.fontSize)
+  root.style.setProperty('--mdx-font-size', `${bodySize}px`)
   root.style.setProperty('--mdx-ligatures', t.fontLigatures ? 'normal' : 'none')
 }
 
