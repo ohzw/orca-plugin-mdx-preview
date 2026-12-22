@@ -1,0 +1,228 @@
+import { assert, describe, test } from 'orca/testing'
+import { parseMdxDocument } from './parser'
+import { classifyImageUrl, classifyUrl, renderMdx } from './renderer'
+
+describe('frontmatter & ESM extraction', () => {
+  test('parses YAML frontmatter into a metadata card', () => {
+    const source = [
+      '---',
+      'title: Hello MDX',
+      'description: Compact summary',
+      'date: 2026-12-22',
+      'tags: [orca, mdx]',
+      'customKey: 42',
+      '---',
+      '',
+      '# Body Heading'
+    ].join('\n')
+
+    const { html, doc } = renderMdx(source)
+    assert.equal(doc.mode, 'mdx')
+    assert.equal(doc.frontmatter?.data?.title, 'Hello MDX')
+    assert.match(html, /class="mdx-frontmatter"/)
+    assert.match(html, /Hello MDX/)
+    assert.match(html, /Compact summary/)
+    assert.match(html, /#orca/)
+    assert.match(html, /#mdx/)
+    assert.match(html, /customKey/)
+    assert.match(html, />42</)
+  })
+
+  test('collects import/export statements into a collapsible bar', () => {
+    const source = [
+      "import { Foo } from './Foo'",
+      'export const version = "1.0"',
+      '',
+      'Hello world.'
+    ].join('\n')
+
+    const { html, doc } = renderMdx(source)
+    const totalStatements = doc.esm.reduce((sum, item) => sum + item.statementCount, 0)
+    assert.equal(totalStatements, 2)
+    assert.match(html, /class="mdx-esm-bar"/)
+    assert.match(html, /Imports \/ Exports/)
+    assert.match(html, /class="mdx-esm-badge">2</)
+    assert.match(html, /Hello world\./)
+  })
+})
+
+describe('GFM Markdown & code blocks', () => {
+  test('renders headings with anchor IDs, tables, task lists, footnotes, and highlighted code', () => {
+    const source = [
+      '# Main Title',
+      '',
+      '- [x] Done item',
+      '- [ ] Todo item',
+      '',
+      '| Name | Score |',
+      '| :--- | ---: |',
+      '| ~~Old~~ New | 100 |',
+      '',
+      'Footnoted text[^alpha].',
+      '',
+      '```ts title="demo.ts"',
+      'const count: number = 42',
+      '```',
+      '',
+      '[^alpha]: Footnote explanation.'
+    ].join('\n')
+
+    const { html, doc } = renderMdx(source)
+    assert.equal(doc.headings.length, 1)
+    assert.equal(doc.headings[0].id, 'main-title')
+    assert.match(html, /id="main-title"/)
+    assert.match(html, /mdx-task-item is-checked/)
+    assert.match(html, /<del>Old<\/del>/)
+    assert.match(html, /data-align="right"/)
+    assert.match(html, /class="mdx-code-title">demo\.ts</)
+    assert.match(html, /hljs-keyword/)
+    assert.match(html, /data-copy-code="true"/)
+    assert.match(html, /class="mdx-footnotes"/)
+    assert.match(html, /Footnote explanation\./)
+  })
+})
+
+describe('built-in MDX components & unknown JSX fallback', () => {
+  test('renders Callout, Warning, Tabs, Steps, Cards, Details, Badge, and Kbd', () => {
+    const source = [
+      '<Callout type="tip" title="Pro Tip">Use **AST** parsing.</Callout>',
+      '',
+      '<Warning>Be careful.</Warning>',
+      '',
+      '<Tabs items={["npm", "pnpm"]}>',
+      '  <Tab>Run `npm i`</Tab>',
+      '  <Tab>Run `pnpm i`</Tab>',
+      '</Tabs>',
+      '',
+      '<Steps>',
+      '  <Step title="First">Step one</Step>',
+      '  <Step title="Second">Step two</Step>',
+      '</Steps>',
+      '',
+      '<Cards cols={2}>',
+      '  <Card title="Docs" href="https://example.com">Read more</Card>',
+      '</Cards>',
+      '',
+      '<Details title="More">Hidden **content**</Details>',
+      '',
+      'Press <Kbd>Esc</Kbd> for <Badge variant="info">Beta</Badge>.'
+    ].join('\n')
+
+    const { html } = renderMdx(source)
+    assert.match(html, /mdx-callout-tip/)
+    assert.match(html, /Pro Tip/)
+    assert.match(html, /<strong>AST<\/strong>/)
+    assert.match(html, /mdx-callout-warning/)
+    assert.match(html, /data-mdx-tabs=/)
+    assert.match(html, /role="tab"[^>]*aria-selected="true"[^>]*>npm</)
+    assert.match(html, /role="tab"[^>]*aria-selected="false"[^>]*>pnpm</)
+    assert.match(html, /class="mdx-steps"/)
+    assert.match(html, /class="mdx-step-marker"[^>]*>1</)
+    assert.match(html, /class="mdx-step-marker"[^>]*>2</)
+    assert.match(html, /--mdx-card-cols:2/)
+    assert.match(html, /data-external-url="https:\/\/example\.com"/)
+    assert.match(html, /class="mdx-accordion"/)
+    assert.match(html, /<kbd class="mdx-kbd">Esc<\/kbd>/)
+    assert.match(html, /class="mdx-badge mdx-badge-info">Beta</)
+  })
+
+  test('renders unknown custom JSX components with props and recursive Markdown children', () => {
+    const source = [
+      '<CustomChart metric="dau" range={{ days: 7 }} live>',
+      '  Tracks **active users** via {metrics.dau}.',
+      '</CustomChart>'
+    ].join('\n')
+
+    const { html } = renderMdx(source)
+    assert.match(html, /data-component-name="CustomChart"/)
+    assert.match(html, /&lt;CustomChart&gt;/)
+    assert.match(html, /metric/)
+    assert.match(html, />"dau"</)
+    assert.match(html, /range/)
+    assert.match(html, /<strong>active users<\/strong>/)
+    assert.match(html, /class="mdx-expr-chip"[^>]*>\{metrics\.dau\}</)
+  })
+
+  test('suppresses pure JSX comments while rendering expressions safely', () => {
+    const { html } = renderMdx('{/* hidden comment */}\n\nValue is {user.name}.')
+    assert.doesNotMatch(html, /hidden comment/)
+    assert.match(html, /\{user\.name\}/)
+  })
+})
+
+describe('XSS sanitization, URL classification, and image placeholders', () => {
+  test('strips dangerous tags, event attributes, and javascript: URLs', () => {
+    const source = [
+      '<script>alert("xss")</script>',
+      '',
+      '<iframe src="https://evil.example"></iframe>',
+      '',
+      '<div onclick="alert(1)" onerror="alert(2)" title="Safe Title">Clean text</div>',
+      '',
+      '[Bad Link](javascript:alert(1))',
+      '',
+      '<a href="JaVaScRiPt:alert(1)">Bad JSX Link</a>',
+      '',
+      '<a href="https://orca.stably.ai">Good Link</a>'
+    ].join('\n')
+
+    const { html } = renderMdx(source)
+    assert.doesNotMatch(html, /<script/i)
+    assert.doesNotMatch(html, /<iframe/i)
+    assert.doesNotMatch(html, /onclick=/i)
+    assert.doesNotMatch(html, /onerror=/i)
+    assert.doesNotMatch(html, /javascript:/i)
+    assert.match(html, /title="Safe Title"/)
+    assert.match(html, /Clean text/)
+    assert.match(html, /data-blocked-url="true"/)
+    assert.match(html, /data-external-url="https:\/\/orca\.stably\.ai"/)
+  })
+
+  test('classifies URLs and images accurately and renders placeholders for non-data images', () => {
+    assert.equal(classifyUrl('https://example.com').kind, 'external')
+    assert.equal(classifyUrl('#intro').kind, 'anchor')
+    assert.equal(classifyUrl('./guide.md').kind, 'relative')
+    assert.equal(classifyUrl('java\tscript:alert(1)').kind, 'unsafe')
+    assert.equal(classifyUrl('vbscript:msgbox(1)').kind, 'unsafe')
+
+    assert.equal(classifyImageUrl('./hero.png').kind, 'relative')
+    assert.equal(classifyImageUrl('https://cdn.example.com/a.png').kind, 'external')
+    assert.equal(classifyImageUrl('data:image/svg+xml;base64,PHN2Zz4=').kind, 'unsafe')
+    assert.equal(classifyImageUrl('data:image/png;base64,iVBORw0KGgo=').kind, 'data-image')
+
+    const { html } = renderMdx(
+      '![Architecture](./diagram.png)\n\n![Inline](data:image/png;base64,iVBORw0KGgo=)'
+    )
+    assert.match(html, /data-image-kind="relative"/)
+    assert.match(html, /\.\/diagram\.png/)
+    assert.match(html, /<img class="mdx-image" src="data:image\/png;base64,iVBORw0KGgo="/)
+  })
+})
+
+describe('graceful syntax error fallback', () => {
+  test('falls back to GFM Markdown and shows line/column banner on unclosed JSX', () => {
+    const malformed = [
+      '# Recovery Heading',
+      '',
+      '<Callout type="warning">',
+      '  Missing closing tag!',
+      '',
+      'Still renders **bold markdown**.',
+      '',
+      '<script>alert(1)</script>'
+    ].join('\n')
+
+    const doc = parseMdxDocument(malformed)
+    assert.equal(doc.mode, 'markdown-fallback')
+    assert.ok(doc.parseError)
+    assert.ok(typeof doc.parseError?.line === 'number')
+
+    const { html } = renderMdx(malformed)
+    assert.match(html, /class="mdx-error-banner"/)
+    assert.match(html, /MDX parse error — showing Markdown fallback/)
+    assert.match(html, /Line \d+/)
+    assert.match(html, /Recovery Heading/)
+    assert.match(html, /<strong>bold markdown<\/strong>/)
+    assert.doesNotMatch(html, /<script/i)
+  })
+})

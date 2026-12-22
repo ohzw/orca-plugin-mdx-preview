@@ -3,9 +3,9 @@
   "id": "mdx-preview",
   "name": "MDX Preview",
   "version": "0.1.0",
-  "description": "Edits .mdx-preview files.",
+  "description": "AST-based, sandboxed read-only previewer for .mdx documents with YAML frontmatter, GFM, syntax highlighting, and interactive documentation components.",
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.257"
   },
   "execution": "sandboxed-ui",
   "pluginApi": 1,
@@ -15,8 +15,9 @@
         "id": "mdx-preview",
         "title": "MDX Preview",
         "extensions": [
-          ".mdx-preview"
+          ".mdx"
         ],
+        "priority": "default",
         "entry": "editor/main.ts",
         "frame": "isolated"
       }

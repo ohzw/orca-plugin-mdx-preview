@@ -1,20 +1,34 @@
-/** A stand-in merge for plain text: take the side that changed; when both did, keep theirs and
- *  then yours. Replace it with your format's merge (by element id, never by array position). */
-export function mergeText(base: string, outside: string, mine: string): string {
-  if (mine === base) {
-    return outside
-  }
-  if (outside === base) {
-    return mine
-  }
-  return `${outside}\n${mine}`
+export interface PreviewSession {
+  readonly value: string
+  readonly readOnly: true
+  onReplace(handler: (text: string) => void): { dispose(): void }
+  dispose(): void
 }
 
-/** The only code that talks to Orca: sends edits, keeps unsaved typing, merges outside writes. */
-export function start() {
-  const document = orca.document
-  if (!document) {
-    throw new Error('this file runs as a custom editor')
+/**
+ * Starts a strictly read-only document session with Orca.
+ * Subscribes to external file updates without ever calling `change` or `applyEdit`.
+ */
+export async function startPreview(): Promise<PreviewSession> {
+  const doc = orca.document
+  if (!doc) {
+    throw new Error('MDX Preview must run inside an Orca custom editor frame.')
   }
-  return document.session<string>({ merge: mergeText })
+
+  const session = await doc.session<string>({
+    decode: (content) => (content.kind === 'text' ? content.text : '')
+  })
+
+  return {
+    get value(): string {
+      return session.value
+    },
+    readOnly: true,
+    onReplace(handler: (text: string) => void) {
+      return session.onReplace(handler)
+    },
+    dispose() {
+      session.dispose()
+    }
+  }
 }

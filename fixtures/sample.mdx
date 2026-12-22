@@ -1,0 +1,136 @@
+---
+title: Orca MDX Preview Guide
+description: AST-based, zero-eval previewer for MDX documentation inside Orca's sandboxed custom editor.
+date: 2026-12-22
+author: Orca Docs Team
+status: stable
+tags:
+  - mdx
+  - ast
+  - orca-plugin
+category: Documentation
+version: 0.1.0
+---
+
+import { LiveMetric } from './components/LiveMetric'
+import { FeatureMatrix } from '@docs/ui'
+
+export const releaseChannel = 'stable'
+
+# Overview <Badge variant="success">AST-Powered</Badge>
+
+Welcome to **MDX Preview** — a read-only, zero-`eval` previewer built for Orca. Press <Kbd>Cmd</Kbd> + <Kbd>K</Kbd> in Orca or jump to [Component Showcase](#component-showcase) to explore interactive blocks.
+
+You can also read the [MDX Specification](https://mdxjs.com/docs/) or inspect an inline expression such as {releaseChannel} and {2026 - 2020} without executing arbitrary code.[^1]
+
+<Callout type="tip" title="Zero-eval Sandbox">
+  All MDX, GFM, YAML frontmatter, and JSX tags are parsed into a static AST (`unified` + `remark-mdx`). Neither `eval()` nor external network fetches ever run.
+</Callout>
+
+<Warning title="Read-Only Preview">
+  This view never writes back to disk. Switch to **Source** in the tab header to edit the `.mdx` file directly.
+</Warning>
+
+## GFM & Code Highlighting
+
+Here is a task checklist and a quick feature comparison table:
+
+- [x] YAML frontmatter metadata card
+- [x] Collapsible `import` / `export` bar
+- [x] Interactive `<Tabs>`, `<Steps>`, `<Cards>`, and `<Details>`
+- [ ] Optional export to PDF (future work)
+
+| Feature | Engine | Sandboxed |
+| :--- | :---: | ---: |
+| Frontmatter | `remark-frontmatter` + `yaml` | Yes |
+| GFM Tables & Footnotes | `remark-gfm` | Yes |
+| JSX & Expressions | `remark-mdx` (AST only) | Yes |
+| Syntax Highlighting | `lowlight` / `highlight.js` | ~~External~~ Bundled |
+
+```ts title="editor/sync.ts"
+export async function startPreview() {
+  const session = await orca.document.session<string>()
+  return {
+    get value() {
+      return session.value
+    },
+    onReplace: (cb: (text: string) => void) => session.onReplace(cb)
+  }
+}
+```
+
+## Component Showcase
+
+### Interactive Tabs
+
+<Tabs defaultValue="pnpm">
+  <TabItem value="pnpm" label="pnpm">
+    Install dependencies with `pnpm`:
+
+    ```bash
+    pnpm add unified remark-mdx remark-gfm
+    ```
+  </TabItem>
+  <TabItem value="npm" label="npm">
+    Install dependencies with `npm`:
+
+    ```bash
+    npm install unified remark-mdx remark-gfm
+    ```
+  </TabItem>
+  <TabItem value="bun" label="Bun">
+    Bundle everything into a single ESM module with `bun`:
+
+    ```bash
+    bun build entry.js --outfile mdx-engine.js --format=esm --minify
+    ```
+  </TabItem>
+</Tabs>
+
+### Guided Steps
+
+<Steps>
+  <Step title="Open any .mdx file">
+    Orca opens `.mdx` files in **MDX Preview** by default while keeping **Source** one click away.
+  </Step>
+  <Step title="Inspect custom components">
+    Built-in docs components render natively; unknown JSX components appear as clean cards with their props and rendered children.
+  </Step>
+  <Step title="Edit in Source or with an agent">
+    External writes stream into the preview automatically without resetting your scroll position.
+  </Step>
+</Steps>
+
+### Cards Grid
+
+<Cards cols={2}>
+  <Card title="Orca Plugin Docs" description="Learn how sandboxed custom editors sync documents." href="https://orca.stably.ai" icon="📘">
+    Uses `orca.document.session()` in read-only mode.
+  </Card>
+  <Card title="Graceful Fallback" description="Syntax errors never blank the preview." href="#assets-and-custom-jsx" icon="🛡️">
+    Unclosed JSX tags fall back to GFM Markdown with line & column diagnostics.
+  </Card>
+</Cards>
+
+<Details title="Expand technical details">
+  Inside `<Details>`, **Markdown formatting**, `inline code`, and nested blocks all render recursively.
+</Details>
+
+## Assets and Custom JSX
+
+![Architecture diagram showing AST pipeline](./images/ast-pipeline.png)
+
+![Remote preview banner](https://example.com/assets/mdx-banner.png)
+
+<CustomChart metric="dau" range={{ days: 30 }} interactive>
+  Unknown JSX components still render their **Markdown children** and nested tags cleanly:
+
+  - Metric: `dau`
+  - Window: <Badge variant="info">30 days</Badge>
+  - Status expression: {chartState.ready}
+</CustomChart>
+
+> [!NOTE]
+> Standard blockquotes and GitHub-style alerts both work alongside MDX components.
+
+[^1]: Expressions are displayed as inert syntax chips (`{releaseChannel}`) so untrusted `.mdx` files stay safe.

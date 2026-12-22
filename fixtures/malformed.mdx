@@ -1,0 +1,28 @@
+---
+title: Broken JSX Fallback Fixture
+description: Verifies that unclosed JSX tags surface an error banner while still rendering readable Markdown.
+tags:
+  - fallback
+  - error-handling
+---
+
+# Unclosed JSX Recovery
+
+This document intentionally contains an unclosed `<Callout>` tag to simulate a file mid-edit.
+
+<Callout type="warning" title="Forgot to close this tag">
+  Even though MDX parsing fails here, the rest of the **Markdown** content should remain visible!
+
+## Subsequent Section
+
+- Lists still render cleanly
+- Inline `code` and [external links](https://example.com) still work
+
+```json
+{
+  "fallback": true,
+  "mode": "markdown-fallback"
+}
+```
+
+<script>alert('should never execute')</script>

@@ -1,14 +1,24 @@
-# MDX Preview
+# MDX Preview for Orca
 
-A custom editor for `.mdx-preview` files, in TypeScript with no build step. `editor/sync.ts` keeps the file in step through `orca.document.session` (replace its stand-in `mergeText` with your format's merge), and `editor/main.ts` is the view. `orca plugin test .` runs `editor/sync.test.ts` in Node with `mockEditorHost`; `orca plugin check .` reads every file the editor loads; `orca plugin shot <plugin-key> --editor <file>` saves a PNG of it. `"frame": "isolated"` keeps it to the Orca desktop app. Loading it needs approval: `orca plugin dev watch .` prints the exact access and the `--approve` fingerprint.
+An AST-based, sandboxed, read-only `.mdx` previewer plugin for Orca.
 
-## Develop
+## Features
+
+- **Zero `eval` & Zero External Network**: Parses MDX, GFM, YAML frontmatter, and syntax highlighting locally via a bundled ESM engine (`unified`, `remark-parse`, `remark-mdx`, `remark-gfm`, `remark-frontmatter`, `yaml`, `lowlight`).
+- **Read-Only Live Sync**: Opens `.mdx` files in preview mode by default (with instant switching to **Source** in the tab header) and tracks external edits via `orca.document.session()` without ever writing back to disk.
+- **YAML Frontmatter Card**: Displays title, description, dates, author, tags, and custom fields in a compact metadata header.
+- **Collapsible Imports / Exports Bar**: Keeps static ESM statements out of the reading flow with an expandable count badge.
+- **Built-in Documentation Components**: `<Callout>` / `<Admonition>` / `<Note>` / `<Tip>` / `<Warning>` / `<Caution>` / `<Info>` / `<Danger>`, interactive `<Tabs>` / `<Tab>` / `<TabItem>`, `<Steps>` / `<Step>`, `<Cards>` / `<Card>`, `<Details>` / `<Accordion>`, `<Badge>`, `<Tag>`, and `<Kbd>`.
+- **Unknown JSX & Expressions**: Renders arbitrary custom JSX components as tidy cards with formatted props and recursively rendered Markdown children; displays `{...}` expressions as non-evaluated syntax chips.
+- **Safe Links & Image Placeholders**: Opens `http(s)` links through `orca.shell.openExternal` on click, scrolls `#anchor` links in-page, strips dangerous schemes/tags/event attributes, and renders clean placeholders for offline/relative images.
+- **Graceful Parse Fallback**: Unclosed JSX tags or mid-edit syntax errors display a diagnostic banner with line/column info while falling back to GFM Markdown rendering.
+- **Orca-Native Styling**: Adapts automatically to Orca's light/dark themes (`--orca-*` variables) and editor typography settings (`editor.readTypography` / `editor.typography.changed`).
+
+## Development & Verification
 
 ```sh
-orca plugin validate .
-orca plugin dev watch .    # loads this folder into Orca and prints its logs and reloads; Ctrl-C unloads it
+orca plugin validate . --json
+orca plugin check . --json
+orca plugin test . --json
+orca plugin dev load . --json
 ```
-
-Orca names the publisher after where the plugin is installed from: the GitHub or GitLab owner of
-its repository, or `local` for a folder. See
-https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md.
