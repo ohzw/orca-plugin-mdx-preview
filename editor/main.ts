@@ -302,6 +302,9 @@ async function boot(): Promise<void> {
   const layout = document.createElement('div')
   layout.className = 'mdx-layout'
 
+  const stage = document.createElement('div')
+  stage.className = 'mdx-stage'
+
   const tocPanel = document.createElement('nav')
   tocPanel.className = 'mdx-toc-panel'
   tocPanel.setAttribute('aria-label', 'Table of contents')
@@ -310,7 +313,8 @@ async function boot(): Promise<void> {
   const article = document.createElement('main')
   article.className = 'mdx-container'
 
-  layout.append(tocPanel, article)
+  stage.append(tocPanel, article)
+  layout.append(stage)
   app.append(topbar, viewPopover, layout)
   document.body.replaceChildren(app)
 

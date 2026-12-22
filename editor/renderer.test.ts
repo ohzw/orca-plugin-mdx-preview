@@ -84,6 +84,32 @@ describe('GFM Markdown & code blocks', () => {
     assert.match(html, /class="mdx-footnotes"/)
     assert.match(html, /Footnote explanation\./)
   })
+
+  test('wraps GFM and HTML tables in keyboard-scrollable region wrappers inside nested containers', () => {
+    const source = [
+      '<Sheet>',
+      '',
+      '| Col A | Col B |',
+      '| --- | --- |',
+      '| 1 | 2 |',
+      '',
+      '</Sheet>',
+      '',
+      '<Details title="Nested">',
+      '',
+      '| Key | Value |',
+      '| --- | --- |',
+      '| X | Y |',
+      '',
+      '</Details>',
+      '',
+      '<table><thead><tr><th>Raw</th></tr></thead><tbody><tr><td>Cell</td></tr></tbody></table>'
+    ].join('\n')
+
+    const { html } = renderMdx(source)
+    const wrapMatches = html.match(/<div class="mdx-table-wrap" tabindex="0" role="region" aria-label="Scrollable table">/g)
+    assert.equal(wrapMatches?.length, 3)
+  })
 })
 
 describe('built-in MDX components & unknown JSX fallback', () => {

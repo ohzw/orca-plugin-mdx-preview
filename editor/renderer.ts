@@ -1252,7 +1252,7 @@ function renderHtmlElement(
   }
   const inner = renderChildren(node.children, ctx)
   if (tagName === 'table') {
-    return `<div class="mdx-table-wrap"><table${attrStr}>${inner}</table></div>`
+    return `<div class="mdx-table-wrap" tabindex="0" role="region" aria-label="Scrollable table"><table${attrStr}>${inner}</table></div>`
   }
   return `<${tagName}${attrStr}>${inner}</${tagName}>`
 }
@@ -1673,7 +1673,7 @@ function renderNode(node: MdastNode, ctx: RenderContext): string {
         .map((r) => `<tr>${renderCells(r, 'td')}</tr>`)
         .join('')
       const body = bodyRows ? `<tbody>${bodyRows}</tbody>` : ''
-      return `<div class="mdx-table-wrap"><table class="mdx-table">${head}${body}</table></div>`
+      return `<div class="mdx-table-wrap" tabindex="0" role="region" aria-label="Scrollable table"><table class="mdx-table">${head}${body}</table></div>`
     }
 
     case 'link': {

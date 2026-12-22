@@ -8,6 +8,7 @@ export const MDX_PREVIEW_STYLES = `
   --mdx-line-height: 1.7;
   --mdx-code-line-height: 1.55;
   --mdx-reading-measure: 60em;
+  --mdx-page-gutter: 32px;
   --mdx-ligatures: normal;
   --mdx-radius: var(--orca-radius, 8px);
 
@@ -507,6 +508,15 @@ html[data-theme="dark"] .mdx-view-popover {
   border: 3px solid transparent;
 }
 
+/* Inner non-scrolling stage so 100cqi equals the exact scrollport width (excluding scrollbars) */
+.mdx-stage {
+  position: relative;
+  width: 100%;
+  min-height: 100%;
+  container-type: inline-size;
+  container-name: mdx-stage;
+}
+
 /* Floating Outline panel aligned with Orca .markdown-toc-panel */
 .mdx-toc-panel {
   position: sticky;
@@ -575,14 +585,17 @@ html[data-theme="dark"] .mdx-view-popover {
 
 /* Content column matching Orca .markdown-preview padding (24px 32px) & 60em measure */
 .mdx-container {
-  max-width: calc(var(--mdx-reading-measure) + 64px);
+  max-width: calc(var(--mdx-reading-measure) + var(--mdx-page-gutter) * 2);
   margin: 0 auto;
-  padding: 24px 32px 64px;
+  padding: 24px var(--mdx-page-gutter) 64px;
 }
 
 @media (max-width: 640px) {
+  :root {
+    --mdx-page-gutter: 16px;
+  }
   .mdx-container {
-    padding: 18px 16px 48px;
+    padding: 18px var(--mdx-page-gutter) 48px;
   }
   .mdx-toc-panel {
     float: none;
@@ -1318,7 +1331,38 @@ details[open] > summary .mdx-chevron {
 /* Tables matching Orca .markdown-body table */
 .mdx-table-wrap {
   margin: 1em 0;
+  max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #79797966 transparent;
+}
+
+.mdx-table-wrap:focus-visible {
+  outline: 2px solid var(--orca-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.mdx-table-wrap::-webkit-scrollbar {
+  height: 10px;
+}
+
+.mdx-table-wrap::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.mdx-table-wrap::-webkit-scrollbar-thumb {
+  background: #79797966;
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 5px;
+}
+
+.mdx-table-wrap::-webkit-scrollbar-thumb:hover {
+  background: #797979b3;
+  background-clip: padding-box;
+  border: 2px solid transparent;
 }
 
 .mdx-table,
@@ -2059,10 +2103,6 @@ html[data-mdx-width="full"] .mdx-container {
 }
 
 /* 2. Table Layout */
-html[data-mdx-table="scroll"] .mdx-table-wrap {
-  scrollbar-width: thin;
-}
-
 html[data-mdx-table="scroll"] .mdx-table th,
 html[data-mdx-table="scroll"] .mdx-table td,
 html[data-mdx-table="scroll"] .mdx-table-wrap th,
@@ -2071,12 +2111,12 @@ html[data-mdx-table="scroll"] .mdx-table-wrap td {
 }
 
 html[data-mdx-table="wrap"] .mdx-table-wrap {
-  overflow-x: visible;
+  overflow-x: auto;
 }
 
 html[data-mdx-table="wrap"] .mdx-table,
 html[data-mdx-table="wrap"] .mdx-table-wrap table {
-  table-layout: fixed;
+  table-layout: auto;
   width: 100%;
 }
 
@@ -2087,32 +2127,46 @@ html[data-mdx-table="wrap"] .mdx-table-wrap td {
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
-  word-break: break-word;
+  word-break: normal;
 }
 
-html[data-mdx-table="wide"] .mdx-layout {
-  container-type: inline-size;
-}
-
-html[data-mdx-table="wide"] .mdx-custom-component {
-  overflow: visible;
-}
-
-html[data-mdx-table="wide"] .mdx-custom-component > .mdx-custom-component-header {
-  border-radius: 7px 7px 0 0;
-}
-
-html[data-mdx-table="wide"] .mdx-custom-component.is-self-closing > .mdx-custom-component-header {
-  border-radius: 7px;
-}
-
-html[data-mdx-table="wide"] .mdx-table-wrap {
-  width: calc(100cqi - 64px);
+/*
+ * Wide tables expand symmetrically against .mdx-stage's scrollport width (100cqi,
+ * excluding vertical scrollbars) using symmetric negative margin-inline with zero
+ * horizontal layout overflow and no transform. Breakout only runs where no visible
+ * enclosing border exists (top-level prose, or Minimal/Hidden external JSX wrappers).
+ */
+html[data-mdx-table="wide"] :where(
+  .mdx-prose > .mdx-table-wrap
+),
+html[data-mdx-table="wide"]:is([data-mdx-external-jsx="minimal"], [data-mdx-external-jsx="hidden"]) :where(
+  .mdx-custom-component.has-children > .mdx-custom-component-body > .mdx-table-wrap
+) {
+  width: auto;
   max-width: none;
-  margin-left: 50%;
-  transform: translateX(-50%);
-  overflow-x: auto;
-  scrollbar-width: thin;
+  margin-inline: min(0px, calc(50% - 50cqi + var(--mdx-page-gutter)));
+}
+
+/* Never pierce visually bordered, tinted, or indented containers */
+html[data-mdx-table="wide"] :is(
+  .mdx-callout,
+  .mdx-tabs,
+  .mdx-accordion,
+  .mdx-blockquote,
+  .mdx-card,
+  .mdx-cards,
+  .mdx-steps,
+  .mdx-step,
+  .mdx-step-standalone,
+  .mdx-standalone-tab,
+  .mdx-footnotes,
+  ul,
+  ol,
+  li
+) .mdx-table-wrap {
+  width: auto;
+  max-width: 100%;
+  margin-inline: 0;
 }
 
 html[data-mdx-table="wide"] .mdx-table th,
@@ -2120,12 +2174,6 @@ html[data-mdx-table="wide"] .mdx-table td,
 html[data-mdx-table="wide"] .mdx-table-wrap th,
 html[data-mdx-table="wide"] .mdx-table-wrap td {
   min-width: 6.5em;
-}
-
-@media (max-width: 640px) {
-  html[data-mdx-table="wide"] .mdx-table-wrap {
-    width: calc(100cqi - 32px);
-  }
 }
 
 /* 3. Code Wrap */

@@ -1,4 +1,5 @@
 import { assert, describe, test } from 'orca/testing'
+import { MDX_PREVIEW_STYLES } from './styles'
 import {
   DEFAULT_VIEW_SETTINGS,
   FONT_SCALE_STEPS,
@@ -159,5 +160,38 @@ describe('view settings store persistence and sandbox fallback', () => {
       mdxFrontmatter: 'collapsed',
       mdxExternalJsx: 'minimal'
     })
+  })
+})
+
+describe('table layout CSS invariants', () => {
+  test('uses non-scrolling .mdx-stage container and zero-transform symmetric breakout', () => {
+    assert.match(MDX_PREVIEW_STYLES, /\.mdx-stage\s*\{[^}]*container-type:\s*inline-size;/)
+    assert.match(
+      MDX_PREVIEW_STYLES,
+      /margin-inline:\s*min\(0px,\s*calc\(50%\s*-\s*50cqi\s*\+\s*var\(--mdx-page-gutter\)\)\);/
+    )
+    assert.doesNotMatch(MDX_PREVIEW_STYLES, /translateX\(-50%\)/)
+    assert.doesNotMatch(MDX_PREVIEW_STYLES, /html\[data-mdx-table="wide"\]\s+\.mdx-custom-component\s*\{[^}]*overflow:\s*visible/)
+  })
+
+  test('restricts wide breakout to borderless contexts and constrains bordered containers', () => {
+    assert.match(
+      MDX_PREVIEW_STYLES,
+      /html\[data-mdx-table="wide"\]:is\(\[data-mdx-external-jsx="minimal"\],\s*\[data-mdx-external-jsx="hidden"\]\)/
+    )
+    for (const selector of [
+      '.mdx-callout',
+      '.mdx-tabs',
+      '.mdx-accordion',
+      '.mdx-blockquote',
+      '.mdx-card',
+      '.mdx-steps'
+    ]) {
+      assert.ok(
+        MDX_PREVIEW_STYLES.includes(selector),
+        `expected constrained container guard for ${selector}`
+      )
+    }
+    assert.match(MDX_PREVIEW_STYLES, /html\[data-mdx-table="wrap"\][^}]*overflow-x:\s*auto;/)
   })
 })
