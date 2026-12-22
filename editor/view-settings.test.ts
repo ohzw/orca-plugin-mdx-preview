@@ -3,6 +3,7 @@ import {
   DEFAULT_VIEW_SETTINGS,
   FONT_SCALE_STEPS,
   VIEW_SETTINGS_STORAGE_KEY,
+  applyViewSettingsToRoot,
   createViewSettingsStore,
   isDefaultViewSettings,
   normalizeViewSettings,
@@ -138,5 +139,25 @@ describe('view settings store persistence and sandbox fallback', () => {
     assert.equal(store.get().contentWidth, 'full')
 
     assert.deepEqual(store.reset(), DEFAULT_VIEW_SETTINGS)
+  })
+
+  test('applies all data-mdx-* attributes onto the root element', () => {
+    const dataset: Record<string, string> = {}
+    const fakeRoot = { dataset } as unknown as HTMLElement
+    applyViewSettingsToRoot(fakeRoot, {
+      contentWidth: 'full',
+      tableLayout: 'wide',
+      codeWrap: 'wrap',
+      fontScale: 120,
+      frontmatter: 'collapsed',
+      externalJsx: 'minimal'
+    })
+    assert.deepEqual(dataset, {
+      mdxWidth: 'full',
+      mdxTable: 'wide',
+      mdxCodeWrap: 'wrap',
+      mdxFrontmatter: 'collapsed',
+      mdxExternalJsx: 'minimal'
+    })
   })
 })
