@@ -43,4 +43,15 @@ describe('markdown font size resolution', () => {
     assert.equal(resolveMarkdownFontSize(4), 8)
     assert.equal(resolveMarkdownFontSize(48), 32)
   })
+
+  test('applies optional fontScale percentage relative to editor typography base', () => {
+    assert.equal(resolveMarkdownFontSize(14, 100), 14)
+    assert.equal(resolveMarkdownFontSize(14, 85), 12)
+    assert.equal(resolveMarkdownFontSize(14, 90), 13)
+    assert.equal(resolveMarkdownFontSize(14, 110), 15)
+    assert.equal(resolveMarkdownFontSize(14, 120), 17)
+    assert.equal(resolveMarkdownFontSize(14, 130), 18)
+    assert.equal(resolveMarkdownFontSize(32, 130), 42)
+    assert.equal(resolveMarkdownFontSize(8, 85), 8)
+  })
 })

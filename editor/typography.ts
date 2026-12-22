@@ -5,6 +5,7 @@ export const DEFAULT_SANS_STACK =
 export const DEFAULT_MARKDOWN_FONT_SIZE = 14
 export const MIN_MARKDOWN_FONT_SIZE = 8
 export const MAX_MARKDOWN_FONT_SIZE = 32
+export const MAX_SCALED_MARKDOWN_FONT_SIZE = 42
 export const DEFAULT_MARKDOWN_LINE_HEIGHT = 1.7
 export const DEFAULT_CODE_LINE_HEIGHT = 1.55
 
@@ -15,13 +16,24 @@ const MONOSPACE_FAMILY_RE =
  * Resolves the document font size in pixels to match Orca's native Markdown preview
  * (`clamp(8, 32, 14 + editorFontZoomLevel)`). Orca's `editor.readTypography().fontSize`
  * already defaults to 14px (via `terminalFontSize`) with editor zoom applied, so we map
- * it 1:1 without inflating it.
+ * it 1:1 at 100% scale and apply optional View Settings scaling relative to that base.
  */
-export function resolveMarkdownFontSize(editorFontSize: number | null | undefined): number {
-  if (typeof editorFontSize !== 'number' || !Number.isFinite(editorFontSize) || editorFontSize <= 0) {
-    return DEFAULT_MARKDOWN_FONT_SIZE
+export function resolveMarkdownFontSize(
+  editorFontSize: number | null | undefined,
+  scalePercent = 100
+): number {
+  const base =
+    typeof editorFontSize !== 'number' || !Number.isFinite(editorFontSize) || editorFontSize <= 0
+      ? DEFAULT_MARKDOWN_FONT_SIZE
+      : Math.min(MAX_MARKDOWN_FONT_SIZE, Math.max(MIN_MARKDOWN_FONT_SIZE, Math.round(editorFontSize)))
+
+  if (typeof scalePercent !== 'number' || !Number.isFinite(scalePercent) || scalePercent === 100) {
+    return base
   }
-  return Math.min(MAX_MARKDOWN_FONT_SIZE, Math.max(MIN_MARKDOWN_FONT_SIZE, Math.round(editorFontSize)))
+  return Math.min(
+    MAX_SCALED_MARKDOWN_FONT_SIZE,
+    Math.max(MIN_MARKDOWN_FONT_SIZE, Math.round((base * scalePercent) / 100))
+  )
 }
 
 /**
