@@ -223,6 +223,256 @@ body {
   color: var(--orca-muted-foreground);
 }
 
+/* Topbar View Settings toggle & popover */
+.mdx-view-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--orca-muted-foreground);
+  font-family: var(--mdx-font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.mdx-view-toggle:hover,
+.mdx-view-toggle[aria-expanded="true"] {
+  border-color: var(--mdx-border-subtle);
+  background: var(--mdx-surface-hover);
+  color: var(--orca-foreground);
+}
+
+.mdx-view-toggle:focus-visible {
+  outline: 2px solid var(--orca-ring);
+  outline-offset: 1px;
+}
+
+.mdx-view-toggle .mdx-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.mdx-view-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--mdx-blue);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.mdx-view-dot[hidden] {
+  display: none;
+}
+
+.mdx-view-popover {
+  position: fixed;
+  top: 38px;
+  right: 14px;
+  z-index: 30;
+  width: 280px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 52px);
+  overflow-y: auto;
+  padding: 10px 12px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--orca-background, var(--mdx-surface)) 92%, var(--mdx-surface));
+  color: var(--orca-foreground);
+  border: 1px solid var(--mdx-border-subtle);
+  box-shadow: 0 10px 28px color-mix(in srgb, #000000 12%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+html.dark .mdx-view-popover,
+html[data-theme="dark"] .mdx-view-popover {
+  box-shadow: 0 12px 32px color-mix(in srgb, #000000 38%, transparent);
+}
+
+.mdx-view-popover[hidden] {
+  display: none;
+}
+
+.mdx-view-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--mdx-border-subtle);
+}
+
+.mdx-view-popover-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--orca-muted-foreground);
+}
+
+.mdx-view-reset {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--mdx-link);
+  font-family: var(--mdx-font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, opacity 120ms ease;
+}
+
+.mdx-view-reset:hover:not(:disabled) {
+  background: var(--mdx-surface-hover);
+}
+
+.mdx-view-reset:disabled {
+  color: var(--orca-muted-foreground);
+  opacity: 0.45;
+  cursor: default;
+}
+
+.mdx-view-reset:focus-visible {
+  outline: 2px solid var(--orca-ring);
+  outline-offset: 1px;
+}
+
+.mdx-view-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.mdx-view-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mdx-view-row-inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mdx-view-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--orca-muted-foreground);
+}
+
+.mdx-view-segmented {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--mdx-surface-elevated);
+  border: 1px solid var(--mdx-border-subtle);
+}
+
+.mdx-view-seg-btn {
+  height: 23px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--orca-muted-foreground);
+  font-family: var(--mdx-font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 100ms ease, color 100ms ease, box-shadow 100ms ease;
+}
+
+.mdx-view-seg-btn:hover:not(.is-active) {
+  color: var(--orca-foreground);
+  background: var(--mdx-surface-hover);
+}
+
+.mdx-view-seg-btn.is-active {
+  background: var(--mdx-surface);
+  color: var(--orca-foreground);
+  font-weight: 600;
+  box-shadow: 0 1px 2px color-mix(in srgb, #000000 12%, transparent);
+}
+
+.mdx-view-seg-btn:focus-visible {
+  outline: 2px solid var(--orca-ring);
+  outline-offset: -1px;
+}
+
+.mdx-view-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--mdx-surface-elevated);
+  border: 1px solid var(--mdx-border-subtle);
+}
+
+.mdx-view-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--orca-foreground);
+  font-family: var(--mdx-font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 100ms ease, color 100ms ease, opacity 100ms ease;
+}
+
+.mdx-view-step-btn:hover:not(:disabled) {
+  background: var(--mdx-surface-hover);
+}
+
+.mdx-view-step-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.mdx-view-step-btn:focus-visible {
+  outline: 2px solid var(--orca-ring);
+  outline-offset: -1px;
+}
+
+.mdx-view-step-value {
+  min-width: 52px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--orca-muted-foreground);
+}
+
+.mdx-view-step-value.is-custom {
+  background: var(--mdx-surface);
+  color: var(--mdx-link);
+  font-weight: 600;
+}
+
 /* Main scroll container matching Orca .scrollbar-editor */
 .mdx-layout {
   position: relative;
@@ -413,6 +663,78 @@ details[open] > summary .mdx-chevron {
 
 .mdx-frontmatter-error {
   border-left: 3px solid var(--mdx-red);
+}
+
+.mdx-fm-bar {
+  display: none;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--orca-foreground);
+  font-family: var(--mdx-font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.mdx-fm-bar:hover {
+  background: var(--mdx-surface-hover);
+}
+
+.mdx-fm-bar:focus-visible {
+  outline: 2px solid var(--orca-ring);
+  outline-offset: -2px;
+}
+
+.mdx-fm-bar-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.mdx-fm-bar-label {
+  font-weight: 500;
+  color: var(--orca-foreground);
+}
+
+.mdx-fm-bar-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-family: var(--mdx-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--mdx-surface-elevated);
+  color: var(--orca-muted-foreground);
+}
+
+.mdx-fm-bar-badge-error {
+  background: color-mix(in srgb, var(--mdx-red) 14%, transparent);
+  color: var(--mdx-red);
+}
+
+.mdx-fm-bar-preview {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--orca-muted-foreground);
+}
+
+.mdx-frontmatter.is-expanded .mdx-fm-bar .mdx-chevron {
+  transform: rotate(90deg);
 }
 
 .mdx-fm-top {
@@ -1721,5 +2043,248 @@ html[data-theme="dark"] .mdx-callout {
 .mdx-empty-state span {
   font-size: 13px;
   color: var(--orca-muted-foreground);
+}
+
+/* ==========================================================================
+   View Settings Modes (defaults keep exact d47442c Orca-native appearance)
+   ========================================================================== */
+
+/* 1. Content Width */
+html[data-mdx-width="wide"] {
+  --mdx-reading-measure: 80em;
+}
+
+html[data-mdx-width="full"] .mdx-container {
+  max-width: none;
+}
+
+/* 2. Table Layout */
+html[data-mdx-table="scroll"] .mdx-table-wrap {
+  scrollbar-width: thin;
+}
+
+html[data-mdx-table="scroll"] .mdx-table th,
+html[data-mdx-table="scroll"] .mdx-table td,
+html[data-mdx-table="scroll"] .mdx-table-wrap th,
+html[data-mdx-table="scroll"] .mdx-table-wrap td {
+  min-width: 6.5em;
+}
+
+html[data-mdx-table="wrap"] .mdx-table-wrap {
+  overflow-x: visible;
+}
+
+html[data-mdx-table="wrap"] .mdx-table,
+html[data-mdx-table="wrap"] .mdx-table-wrap table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+html[data-mdx-table="wrap"] .mdx-table th,
+html[data-mdx-table="wrap"] .mdx-table td,
+html[data-mdx-table="wrap"] .mdx-table-wrap th,
+html[data-mdx-table="wrap"] .mdx-table-wrap td {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+html[data-mdx-table="wide"] .mdx-layout {
+  container-type: inline-size;
+}
+
+html[data-mdx-table="wide"] .mdx-custom-component {
+  overflow: visible;
+}
+
+html[data-mdx-table="wide"] .mdx-custom-component > .mdx-custom-component-header {
+  border-radius: 7px 7px 0 0;
+}
+
+html[data-mdx-table="wide"] .mdx-custom-component.is-self-closing > .mdx-custom-component-header {
+  border-radius: 7px;
+}
+
+html[data-mdx-table="wide"] .mdx-table-wrap {
+  width: calc(100cqi - 64px);
+  max-width: none;
+  margin-left: 50%;
+  transform: translateX(-50%);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+html[data-mdx-table="wide"] .mdx-table th,
+html[data-mdx-table="wide"] .mdx-table td,
+html[data-mdx-table="wide"] .mdx-table-wrap th,
+html[data-mdx-table="wide"] .mdx-table-wrap td {
+  min-width: 6.5em;
+}
+
+@media (max-width: 640px) {
+  html[data-mdx-table="wide"] .mdx-table-wrap {
+    width: calc(100cqi - 32px);
+  }
+}
+
+/* 3. Code Wrap */
+html[data-mdx-code-wrap="wrap"] .mdx-code-pre,
+html[data-mdx-code-wrap="wrap"] .mdx-fm-raw {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow-x: hidden;
+}
+
+html[data-mdx-code-wrap="wrap"] .mdx-code-pre code,
+html[data-mdx-code-wrap="wrap"] .mdx-fm-raw code {
+  white-space: inherit;
+}
+
+/* 5. Frontmatter Display */
+html[data-mdx-frontmatter="collapsed"] .mdx-frontmatter {
+  padding: 0;
+  overflow: hidden;
+}
+
+html[data-mdx-frontmatter="collapsed"] .mdx-fm-bar {
+  display: flex;
+}
+
+html[data-mdx-frontmatter="collapsed"] .mdx-fm-card-body {
+  display: none;
+}
+
+html[data-mdx-frontmatter="collapsed"] .mdx-frontmatter.is-expanded .mdx-fm-card-body {
+  display: block;
+  padding: 12px 14px;
+  border-top: 1px solid var(--mdx-border-subtle);
+}
+
+html[data-mdx-frontmatter="hidden"] .mdx-frontmatter {
+  display: none;
+}
+
+/* 6. External JSX Display */
+html[data-mdx-external-jsx="minimal"] .mdx-custom-component.has-children {
+  margin: 0.65em 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+html[data-mdx-external-jsx="minimal"] .mdx-custom-component.has-children > .mdx-custom-component-header {
+  padding: 0 0 6px;
+  background: transparent;
+}
+
+html[data-mdx-external-jsx="minimal"] .mdx-custom-component.has-children > .mdx-custom-component-header .mdx-custom-component-hint,
+html[data-mdx-external-jsx="minimal"] .mdx-custom-component.has-children > .mdx-custom-component-header .mdx-custom-component-props {
+  display: none;
+}
+
+html[data-mdx-external-jsx="minimal"] .mdx-custom-component.has-children > .mdx-custom-component-header .mdx-custom-component-badge {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--orca-muted-foreground);
+  opacity: 0.72;
+}
+
+html[data-mdx-external-jsx="minimal"] .mdx-custom-component.has-children > .mdx-custom-component-header .mdx-custom-component-badge .mdx-icon {
+  width: 12px;
+  height: 12px;
+}
+
+html[data-mdx-external-jsx="minimal"] .mdx-custom-component.has-children > .mdx-custom-component-body {
+  padding: 0;
+  border-top: 0;
+}
+
+html[data-mdx-external-jsx="minimal"] .mdx-custom-component.is-self-closing {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0.55em 0;
+  border-radius: 6px;
+  border: 1px solid var(--mdx-border-subtle);
+  background: var(--mdx-surface-subtle);
+}
+
+html[data-mdx-external-jsx="minimal"] .mdx-custom-component.is-self-closing > .mdx-custom-component-header {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  background: transparent;
+}
+
+html[data-mdx-external-jsx="minimal"] .mdx-custom-component.is-self-closing > .mdx-custom-component-header .mdx-custom-component-hint,
+html[data-mdx-external-jsx="minimal"] .mdx-custom-component.is-self-closing > .mdx-custom-component-header .mdx-custom-component-props {
+  display: none;
+}
+
+html[data-mdx-external-jsx="minimal"] .mdx-custom-component.is-self-closing > .mdx-custom-component-header .mdx-custom-component-badge {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--orca-muted-foreground);
+}
+
+html[data-mdx-external-jsx="minimal"] .mdx-custom-component.is-self-closing > .mdx-custom-component-header .mdx-custom-component-badge .mdx-icon {
+  width: 12px;
+  height: 12px;
+  color: var(--mdx-purple);
+  opacity: 0.8;
+}
+
+html[data-mdx-external-jsx="minimal"] .mdx-inline-component {
+  border-style: solid;
+  border-color: var(--mdx-border-subtle);
+  background: var(--mdx-surface-subtle);
+}
+
+html[data-mdx-external-jsx="minimal"] .mdx-inline-component .mdx-inline-component-props {
+  display: none;
+}
+
+html[data-mdx-external-jsx="hidden"] .mdx-custom-component.is-self-closing {
+  display: none;
+}
+
+html[data-mdx-external-jsx="hidden"] .mdx-custom-component.has-children {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+html[data-mdx-external-jsx="hidden"] .mdx-custom-component.has-children > .mdx-custom-component-header {
+  display: none;
+}
+
+html[data-mdx-external-jsx="hidden"] .mdx-custom-component.has-children > .mdx-custom-component-body {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+html[data-mdx-external-jsx="hidden"] .mdx-inline-component.is-self-closing {
+  display: none;
+}
+
+html[data-mdx-external-jsx="hidden"] .mdx-inline-component.has-children {
+  display: inline;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: inherit;
+}
+
+html[data-mdx-external-jsx="hidden"] .mdx-inline-component.has-children > .mdx-inline-component-tag,
+html[data-mdx-external-jsx="hidden"] .mdx-inline-component.has-children > .mdx-inline-component-props {
+  display: none;
 }
 `

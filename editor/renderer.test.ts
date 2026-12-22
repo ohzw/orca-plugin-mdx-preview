@@ -20,6 +20,10 @@ describe('frontmatter & ESM extraction', () => {
     assert.equal(doc.mode, 'mdx')
     assert.equal(doc.frontmatter?.data?.title, 'Hello MDX')
     assert.match(html, /class="mdx-frontmatter"/)
+    assert.match(html, /data-fm-toggle="true"/)
+    assert.match(html, /class="mdx-fm-bar-badge">5</)
+    assert.match(html, /class="mdx-fm-bar-preview">Hello MDX</)
+    assert.match(html, /class="mdx-fm-card-body"/)
     assert.match(html, /Hello MDX/)
     assert.match(html, /Compact summary/)
     assert.match(html, /#orca/)
@@ -132,14 +136,18 @@ describe('built-in MDX components & unknown JSX fallback', () => {
       '',
       '<CustomChart metric="dau" range={{ days: 7 }} live>',
       '  Tracks **active users** via {metrics.dau}.',
-      '</CustomChart>'
+      '</CustomChart>',
+      '',
+      'Inline <StatusDot /> and <PillTag tone="blue">wrapped</PillTag>.'
     ].join('\n')
 
     const { html } = renderMdx(source)
-    assert.match(html, /data-component-name="FunnelMap"/)
+    assert.match(html, /class="mdx-custom-component is-self-closing"[^>]*data-component-name="FunnelMap"/)
     assert.match(html, /External component · not executed in AST preview/)
-    assert.match(html, /data-component-name="CustomChart"/)
+    assert.match(html, /class="mdx-custom-component has-children"[^>]*data-component-name="CustomChart"/)
     assert.match(html, /External component · AST preview/)
+    assert.match(html, /class="mdx-inline-component is-self-closing"[^>]*data-component-name="StatusDot"/)
+    assert.match(html, /class="mdx-inline-component has-children"[^>]*data-component-name="PillTag"/)
     assert.match(html, /&lt;CustomChart&gt;/)
     assert.match(html, /metric/)
     assert.match(html, />"dau"</)

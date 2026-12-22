@@ -716,13 +716,34 @@ function formatFrontmatterValue(value: unknown): string {
   return `<code class="mdx-fm-code">${escapeHtml(JSON.stringify(value))}</code>`
 }
 
+function formatFrontmatterSummaryPreview(data: Record<string, unknown>, title: string | null): string {
+  if (title && title.trim()) return title.trim()
+  for (const [key, val] of Object.entries(data)) {
+    if (val === null || val === undefined) continue
+    if (typeof val === 'string' && val.trim()) return `${key}: ${val.trim()}`
+    if (typeof val === 'number' || typeof val === 'boolean') return `${key}: ${String(val)}`
+    if (val instanceof Date) return `${key}: ${val.toISOString().slice(0, 10)}`
+  }
+  return ''
+}
+
 function renderFrontmatter(fm: FrontmatterData): string {
   if (fm.error || !fm.data) {
     return (
       `<section class="mdx-frontmatter mdx-frontmatter-error" aria-label="Frontmatter">` +
+      `<button type="button" class="mdx-fm-bar" data-fm-toggle="true" aria-expanded="false">` +
+      `<span class="mdx-fm-bar-left">` +
+      renderSvgIcon('chevron') +
+      `<span class="mdx-fm-bar-label">Frontmatter</span>` +
+      `<span class="mdx-fm-bar-badge mdx-fm-bar-badge-error">Error</span>` +
+      `</span>` +
+      `<span class="mdx-fm-bar-preview">${escapeHtml(fm.error ?? 'Invalid YAML')}</span>` +
+      `</button>` +
+      `<div class="mdx-fm-card-body">` +
       `<div class="mdx-fm-eyebrow">Frontmatter (YAML parse error)</div>` +
       `<div class="mdx-fm-error-msg">${escapeHtml(fm.error ?? 'Invalid YAML')}</div>` +
       `<pre class="mdx-fm-raw"><code>${escapeHtml(fm.raw)}</code></pre>` +
+      `</div>` +
       `</section>`
     )
   }
@@ -763,8 +784,19 @@ function renderFrontmatter(fm: FrontmatterData): string {
   }
 
   const extraEntries = entries.filter(([k]) => !consumed.has(k))
+  const summaryPreview = formatFrontmatterSummaryPreview(data, title)
 
   let html = `<section class="mdx-frontmatter" aria-label="Document metadata">`
+  html +=
+    `<button type="button" class="mdx-fm-bar" data-fm-toggle="true" aria-expanded="false">` +
+    `<span class="mdx-fm-bar-left">` +
+    renderSvgIcon('chevron') +
+    `<span class="mdx-fm-bar-label">Frontmatter</span>` +
+    `<span class="mdx-fm-bar-badge">${entries.length}</span>` +
+    `</span>` +
+    (summaryPreview ? `<span class="mdx-fm-bar-preview">${escapeHtml(summaryPreview)}</span>` : '') +
+    `</button>`
+  html += `<div class="mdx-fm-card-body">`
   html += `<div class="mdx-fm-top"><span class="mdx-fm-eyebrow">Frontmatter</span>`
   if (metaPills.length > 0) {
     html += `<div class="mdx-fm-pills">`
@@ -796,6 +828,7 @@ function renderFrontmatter(fm: FrontmatterData): string {
     html += `</dl>`
   }
 
+  html += `</div>`
   html += `</section>`
   return html
 }
@@ -1315,7 +1348,7 @@ function renderUnknownComponent(
 
   if (isInline) {
     return (
-      `<span class="mdx-inline-component" data-component-name="${escapeHtml(tagName)}" title="External JSX component (not executed in AST preview)">` +
+      `<span class="mdx-inline-component${hasChildren ? ' has-children' : ' is-self-closing'}" data-component-name="${escapeHtml(tagName)}" title="External JSX component (not executed in AST preview)">` +
       `<span class="mdx-inline-component-tag">&lt;${escapeHtml(tagName)}</span>` +
       (propChips ? `<span class="mdx-inline-component-props">${propChips}</span>` : '') +
       (bodyHtml
