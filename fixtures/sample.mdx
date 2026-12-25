@@ -137,9 +137,14 @@ export async function startPreview() {
   <text x="544" y="72" textAnchor="middle" fill="currentColor" fontSize="11" opacity="0.7">Sanitized HTML + SVG</text>
 </svg>
 
-![Architecture diagram showing AST pipeline](./images/ast-pipeline.png)
-
-![Remote preview banner](https://example.com/assets/mdx-banner.png)
+<Cards cols={2}>
+  <Card title="Local image">
+    ![Illustration of a sailboat at sunset](./images/harbor.png)
+  </Card>
+  <Card title="Remote image">
+    ![MDX Preview View settings, loaded from GitHub](https://raw.githubusercontent.com/ohzw/orca-plugin-mdx-preview/3b189d8b03a08e2898160b1f8bcfe8269a26e5df/docs/assets/view-settings-dark.png)
+  </Card>
+</Cards>
 
 <CustomChart title={frontmatter.title} metric="dau" range={{ days: 30 }} interactive>
   Unknown JSX components still render their **Markdown children** and nested tags cleanly:
