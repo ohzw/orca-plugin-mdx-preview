@@ -1,6 +1,7 @@
 {
   "manifestVersion": 2,
   "id": "mdx-preview",
+  "publisher": "ohzw",
   "name": "MDX Preview",
   "version": "0.2.0",
   "description": "AST-based read-only previewer for .mdx documents with YAML frontmatter, GFM, syntax highlighting, interactive documentation components, and automatic local/remote image rendering via a trusted worker.",
@@ -8,8 +9,45 @@
     "name": "ohzw",
     "url": "https://github.com/ohzw"
   },
+  "license": "MIT",
   "repository": "https://github.com/ohzw/orca-plugin-mdx-preview",
   "homepage": "https://github.com/ohzw/orca-plugin-mdx-preview",
+  "cover": {
+    "path": "docs/assets/hero-dark.png",
+    "alt": "MDX Preview inside Orca showing YAML frontmatter card, ESM bar, callouts, GFM table, and syntax-highlighted code"
+  },
+  "screenshots": [
+    {
+      "path": "docs/assets/hero-dark.png",
+      "alt": "MDX Preview in Orca dark theme showing frontmatter, callouts, GFM table, and code highlighting",
+      "caption": "Dark theme preview with YAML frontmatter, callouts, and syntax highlighting",
+      "theme": "dark"
+    },
+    {
+      "path": "docs/assets/hero-light.png",
+      "alt": "MDX Preview in Orca light theme showing frontmatter, callouts, GFM table, and code highlighting",
+      "caption": "Light theme preview following Orca color tokens",
+      "theme": "light"
+    },
+    {
+      "path": "docs/assets/view-settings-dark.png",
+      "alt": "Topbar View Settings popover with Width, Tables, Code, Text size, Frontmatter, and External JSX controls",
+      "caption": "Topbar View Settings popover for reading layout controls",
+      "theme": "dark"
+    },
+    {
+      "path": "docs/assets/components-svg-dark.png",
+      "alt": "Built-in documentation components including Tabs, Steps, Cards, Details, sanitized inline SVG, and custom JSX preview cards",
+      "caption": "Interactive documentation components, inline SVG, and unknown JSX cards",
+      "theme": "dark"
+    },
+    {
+      "path": "docs/assets/error-fallback-dark.png",
+      "alt": "Graceful Markdown fallback view displaying a parse error diagnostic banner with line and column coordinates",
+      "caption": "Graceful Markdown fallback with line and column diagnostics on syntax errors",
+      "theme": "dark"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.257"
   },
