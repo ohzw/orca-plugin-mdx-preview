@@ -95,6 +95,16 @@ Mid-edit syntax errors or unclosed JSX tags never leave a blank preview. The par
 
 ---
 
+## Why `trusted-worker`?
+
+When installing or loading this plugin, Orca asks you to approve `trusted-worker` execution. Here is why a read-only MDX previewer needs it:
+
+- **Orca platform limitation**: `sandboxed-ui` custom editors only receive the raw text of the open `.mdx` document — file paths, local filesystem reads, and network access are all blocked. Without a worker, relative local images (such as `./diagram.svg` or `../screenshot.png`) and external `https://` images cannot render at all.
+- **Strictly scoped role**: The preview surface itself still runs in an isolated frame (`frame: "isolated"`) with zero `eval`. The Node worker exists solely to read allowed image bytes and stream them safely to the preview frame — it never writes to user files, never runs shell or external commands, blocks sensitive directories, and keeps remote image fetching optional (`loadRemoteImages`) and SSRF-protected (see [Security Guarantees](#security-guarantees) below).
+- **Standard & auditable**: This follows the same architecture used by other community Orca Markdown and LaTeX plugins that display local assets, and the entire worker source in [`worker/`](./worker/) is open for inspection. If Orca introduces a built-in relative-asset read API for custom editors in the future, this plugin can move to a lower execution profile.
+
+---
+
 ## Quick Start & Installation
 
 **Requirement:** Orca `>= 1.4.257` (`engines.orca` in [`orca-plugin.json`](./orca-plugin.json)).
