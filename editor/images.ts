@@ -303,9 +303,19 @@ export interface SvgThemeTokens {
   color: string
   background: string
   primary: string
+  primaryForeground?: string
+  muted?: string
   mutedForeground: string
-  border: string
+  secondary?: string
+  secondaryForeground?: string
   card: string
+  cardForeground?: string
+  accent?: string
+  accentForeground?: string
+  border: string
+  ring?: string
+  diagramLine?: string
+  colorScheme?: 'light' | 'dark'
   fontSans: string
 }
 
@@ -314,27 +324,57 @@ function sanitizeCssValue(value: string, fallback: string): string {
   return cleaned || fallback
 }
 
+function inferDarkColorScheme(background: string): boolean {
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(background.trim())
+  if (!hex) return false
+  const raw = hex[1]
+  const r = parseInt(raw.length === 3 ? raw[0] + raw[0] : raw.slice(0, 2), 16)
+  const g = parseInt(raw.length === 3 ? raw[1] + raw[1] : raw.slice(2, 4), 16)
+  const b = parseInt(raw.length === 3 ? raw[2] + raw[2] : raw.slice(4, 6), 16)
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128
+}
+
 function readCurrentSvgThemeTokens(): SvgThemeTokens {
   const docEl = typeof document !== 'undefined' ? document.documentElement : undefined
   const isDark = Boolean(docEl?.classList?.contains('dark') || docEl?.dataset?.theme === 'dark')
 
   const defaults: SvgThemeTokens = isDark
     ? {
+        colorScheme: 'dark',
         color: '#f0f0f0',
         background: '#1e1e1e',
-        primary: '#4493f8',
+        primary: '#2563eb',
+        primaryForeground: '#ffffff',
+        muted: '#262626',
         mutedForeground: '#a1a1aa',
-        border: 'rgba(255, 255, 255, 0.16)',
+        secondary: '#2a2a2e',
+        secondaryForeground: '#f0f0f0',
         card: '#171717',
+        cardForeground: '#f0f0f0',
+        accent: '#4493f8',
+        accentForeground: '#ffffff',
+        border: 'rgba(255, 255, 255, 0.16)',
+        ring: '#4493f8',
+        diagramLine: '#a1a1aa',
         fontSans: 'system-ui, -apple-system, sans-serif'
       }
     : {
+        colorScheme: 'light',
         color: '#0a0a0a',
         background: '#ffffff',
         primary: '#0969da',
+        primaryForeground: '#ffffff',
+        muted: '#f4f4f5',
         mutedForeground: '#52525b',
+        secondary: '#f4f4f5',
+        secondaryForeground: '#18181b',
+        card: '#ffffff',
+        cardForeground: '#0a0a0a',
+        accent: '#0969da',
+        accentForeground: '#ffffff',
         border: '#d4d4d8',
-        card: '#f8fafc',
+        ring: '#0969da',
+        diagramLine: '#71717a',
         fontSans: 'system-ui, -apple-system, sans-serif'
       }
 
@@ -346,22 +386,41 @@ function readCurrentSvgThemeTokens(): SvgThemeTokens {
   const pick = (prop: string, fallback: string): string =>
     sanitizeCssValue(cs.getPropertyValue(prop), fallback)
 
+  const color = pick('--orca-foreground', defaults.color)
+  const background = pick('--mdx-surface', defaults.background)
+  const primary = isDark ? defaults.primary : pick('--mdx-blue', defaults.primary)
+  const muted = pick('--orca-muted', defaults.muted!)
+  const mutedForeground = pick('--orca-muted-foreground', defaults.mutedForeground)
+  const card = pick('--orca-card', defaults.card)
+  const accent = pick('--mdx-blue', defaults.accent!)
+
   return {
-    color: pick('--orca-foreground', defaults.color),
-    background: pick('--mdx-surface', defaults.background),
-    primary: pick('--mdx-blue', defaults.primary),
-    mutedForeground: pick('--orca-muted-foreground', defaults.mutedForeground),
+    colorScheme: isDark ? 'dark' : 'light',
+    color,
+    background,
+    primary,
+    primaryForeground: defaults.primaryForeground,
+    muted,
+    mutedForeground,
+    secondary: pick('--orca-secondary', defaults.secondary!),
+    secondaryForeground: pick('--orca-secondary-foreground', color),
+    card,
+    cardForeground: pick('--orca-card-foreground', color),
+    accent,
+    accentForeground: defaults.accentForeground,
     border: pick('--mdx-border', defaults.border),
-    card: pick('--orca-card', defaults.card),
+    ring: pick('--orca-ring', accent),
+    diagramLine: mutedForeground,
     fontSans: pick('--mdx-font-sans', defaults.fontSans)
   }
 }
 
 /**
  * Enhances standalone SVG bytes rendered inside `<img src="blob:...">` so SVGs using
- * `currentColor` or theme CSS custom properties (`var(--primary)`, `var(--border)`,
- * `var(--muted-foreground)`, `var(--room-font)`, etc.) inherit Orca's active light/dark theme,
- * and ensures SVGs with only `viewBox` have explicit intrinsic dimensions.
+ * `currentColor` or theme CSS custom properties (`var(--primary)`, `var(--muted)`,
+ * `var(--primary-foreground)`, `var(--border)`, `var(--muted-foreground)`, `var(--diagram-line)`,
+ * `var(--room-font)`, etc.) inherit Orca's active light/dark theme, and ensures SVGs with only
+ * `viewBox` have explicit intrinsic dimensions.
  */
 export function prepareSvgBlobBytes(bytes: Uint8Array, tokens: SvgThemeTokens): Uint8Array {
   let svgText: string
@@ -371,11 +430,12 @@ export function prepareSvgBlobBytes(bytes: Uint8Array, tokens: SvgThemeTokens): 
     return bytes
   }
 
-  const needsTheme = /currentcolor|var\(\s*--/i.test(svgText)
+  const needsTheme = /currentcolor|var\(\s*--|\bCanvas(?:Text)?\b/i.test(svgText)
   const openTagMatch = /<svg\b[^>]*>/i.exec(svgText)
   if (!openTagMatch) return bytes
 
   const openTag = openTagMatch[0]
+  const isSelfClosing = /\/\s*>$/.test(openTag)
   const hasWidth = /\bwidth\s*=/i.test(openTag)
   const hasHeight = /\bheight\s*=/i.test(openTag)
   const viewBoxMatch = /\bviewBox\s*=\s*["']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)\s*["']/i.exec(
@@ -391,16 +451,45 @@ export function prepareSvgBlobBytes(bytes: Uint8Array, tokens: SvgThemeTokens): 
   if (needsIntrinsicSize && viewBoxMatch) {
     const vbWidth = viewBoxMatch[1]
     const vbHeight = viewBoxMatch[2]
-    updatedOpenTag = openTag.replace(/>$/, ` width="${vbWidth}" height="${vbHeight}">`)
+    updatedOpenTag = isSelfClosing
+      ? openTag.replace(/\/\s*>$/, ` width="${vbWidth}" height="${vbHeight}"/>`)
+      : openTag.replace(/>$/, ` width="${vbWidth}" height="${vbHeight}">`)
   }
 
-  const styleBlock = needsTheme
-    ? `<style>:root,svg{color:${tokens.color};--foreground:${tokens.color};--background:${tokens.background};--primary:${tokens.primary};--muted-foreground:${tokens.mutedForeground};--border:${tokens.border};--card:${tokens.card};--accent:${tokens.primary};--room-font:${tokens.fontSans};}</style>`
-    : ''
+  const colorScheme =
+    tokens.colorScheme ?? (inferDarkColorScheme(tokens.background) ? 'dark' : 'light')
+  const isDark = colorScheme === 'dark'
+  const primaryForeground = tokens.primaryForeground ?? '#ffffff'
+  const muted = tokens.muted ?? (isDark ? '#262626' : '#f4f4f5')
+  const secondary = tokens.secondary ?? (isDark ? '#2a2a2e' : '#f4f4f5')
+  const secondaryForeground = tokens.secondaryForeground ?? tokens.color
+  const cardForeground = tokens.cardForeground ?? tokens.color
+  const accent = tokens.accent ?? tokens.primary
+  const accentForeground = tokens.accentForeground ?? primaryForeground
+  const ring = tokens.ring ?? tokens.primary
+  const diagramLine = tokens.diagramLine ?? tokens.mutedForeground
+
+  const styleBlock =
+    needsTheme && !isSelfClosing
+      ? `<style>:root,svg{color-scheme:${colorScheme};color:${tokens.color};--foreground:${tokens.color};--background:${tokens.background};--primary:${tokens.primary};--primary-foreground:${primaryForeground};--muted:${muted};--muted-foreground:${tokens.mutedForeground};--secondary:${secondary};--secondary-foreground:${secondaryForeground};--border:${tokens.border};--card:${tokens.card};--card-foreground:${cardForeground};--accent:${accent};--accent-foreground:${accentForeground};--ring:${ring};--diagram-line:${diagramLine};--room-font:${tokens.fontSans};}</style>`
+      : ''
 
   const start = openTagMatch.index
   const end = start + openTag.length
-  const patched = svgText.slice(0, start) + updatedOpenTag + styleBlock + svgText.slice(end)
+  let patched = svgText.slice(0, start) + updatedOpenTag + svgText.slice(end)
+
+  if (styleBlock) {
+    // Append right before the final </svg> so injected host theme tokens take cascade precedence
+    // over any embedded light-only :root fallback block inside the SVG itself.
+    const closingIdx = patched.toLowerCase().lastIndexOf('</svg>')
+    if (closingIdx >= 0) {
+      patched = patched.slice(0, closingIdx) + styleBlock + patched.slice(closingIdx)
+    } else {
+      const insertAt = start + updatedOpenTag.length
+      patched = patched.slice(0, insertAt) + styleBlock + patched.slice(insertAt)
+    }
+  }
+
   return new TextEncoder().encode(patched)
 }
 

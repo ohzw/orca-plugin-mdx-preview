@@ -1,3 +1,4 @@
+import { convertStaticEstreeExpression } from './estree-jsx'
 import {
   highlightCode,
   type HastNode,
@@ -97,7 +98,8 @@ const SAFE_HTML_TAGS = new Set([
   'time',
   'q',
   'cite',
-  'img'
+  'img',
+  'output'
 ])
 
 const VOID_HTML_TAGS = new Set(['br', 'hr', 'col'])
@@ -894,6 +896,7 @@ interface RenderContext {
   footnoteOrder: string[]
   footnoteIndex: Map<string, number>
   inSvg: boolean
+  inPre: boolean
 }
 
 function renderChildren(nodes: MdastNode[] | undefined, ctx: RenderContext): string {
@@ -988,36 +991,47 @@ function unwrapContainerJsxChildren(nodes: MdastNode[] | undefined, allowedTags:
   return out
 }
 
+const BLOCK_LEVEL_JSX_TAGS = new Set([
+  'tabs',
+  'tab',
+  'tabitem',
+  'steps',
+  'step',
+  'cards',
+  'cardgroup',
+  'card',
+  'details',
+  'accordion',
+  'accordiongroup',
+  'div',
+  'figure',
+  'table',
+  'section',
+  'article',
+  'aside',
+  'header',
+  'footer',
+  'nav',
+  'blockquote',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'p',
+  'ul',
+  'ol',
+  'dl',
+  'pre',
+  'hr',
+  'svg'
+])
+
 function isBlockLevelJsxName(name?: string | null): boolean {
   if (!name) return false
   const lower = name.toLowerCase()
-  if (BLOCKED_TAGS.has(lower)) return true
-  if (
-    CALLOUT_TAGS.has(lower) ||
-    lower === 'tabs' ||
-    lower === 'tab' ||
-    lower === 'tabitem' ||
-    lower === 'steps' ||
-    lower === 'step' ||
-    lower === 'cards' ||
-    lower === 'cardgroup' ||
-    lower === 'card' ||
-    lower === 'details' ||
-    lower === 'accordion' ||
-    lower === 'accordiongroup' ||
-    lower === 'div' ||
-    lower === 'figure' ||
-    lower === 'table' ||
-    lower === 'section' ||
-    lower === 'article' ||
-    lower === 'aside' ||
-    lower === 'blockquote' ||
-    lower === 'hr' ||
-    lower === 'svg'
-  ) {
-    return true
-  }
-  return false
+  return BLOCKED_TAGS.has(lower) || CALLOUT_TAGS.has(lower) || BLOCK_LEVEL_JSX_TAGS.has(lower)
 }
 
 function renderTabs(node: MdastNode, props: ParsedProp[], ctx: RenderContext): string {
@@ -1245,23 +1259,51 @@ function renderHtmlElement(
     return `<br />`
   }
 
-  const attrParts: string[] = []
-  for (const prop of props) {
-    if (prop.kind === 'spread') continue
-    const attrName = prop.name.toLowerCase()
-    if (attrName.startsWith('on') || !SAFE_HTML_ATTRS.has(attrName)) {
-      continue
+  const buildSafeAttrParts = (omit?: Set<string>): string[] => {
+    const parts: string[] = []
+    for (const prop of props) {
+      if (prop.kind === 'spread') continue
+      const attrName = prop.name.toLowerCase()
+      if (omit?.has(attrName) || attrName.startsWith('on') || !SAFE_HTML_ATTRS.has(attrName)) {
+        continue
+      }
+      if (prop.kind === 'boolean') {
+        if (prop.boolValue) parts.push(attrName)
+      } else if (prop.kind === 'string' && prop.stringValue !== undefined) {
+        parts.push(`${attrName}="${escapeHtml(prop.stringValue)}"`)
+      }
     }
-    if (prop.kind === 'boolean') {
-      if (prop.boolValue) attrParts.push(attrName)
-    } else if (prop.kind === 'string' && prop.stringValue !== undefined) {
-      attrParts.push(`${attrName}="${escapeHtml(prop.stringValue)}"`)
-    }
+    return parts
   }
 
+  if (/^h[1-6]$/.test(tagName)) {
+    const depth = Number(tagName[1])
+    const id = ctx.doc.headingIds.get(node) ?? getPropString(props, 'id')?.trim() ?? ''
+    const inner = renderChildren(node.children, ctx)
+    const idAttr = id ? ` id="${escapeHtml(id)}"` : ''
+    const extraParts = buildSafeAttrParts(new Set(['id']))
+    const extraStr = extraParts.length > 0 ? ` ${extraParts.join(' ')}` : ''
+    const anchor = id
+      ? `<a class="mdx-anchor" href="#${escapeHtml(id)}" data-anchor-target="${escapeHtml(id)}" aria-label="Jump to section">#</a>`
+      : ''
+    return `<h${depth}${idAttr}${extraStr} class="mdx-heading mdx-h${depth}">${anchor}<span class="mdx-heading-text">${inner}</span></h${depth}>`
+  }
+
+  const attrParts = buildSafeAttrParts()
   const attrStr = attrParts.length > 0 ? ` ${attrParts.join(' ')}` : ''
   if (VOID_HTML_TAGS.has(tagName)) {
     return `<${tagName}${attrStr} />`
+  }
+  if (tagName === 'pre') {
+    const preCtx: RenderContext = ctx.inPre ? ctx : { ...ctx, inPre: true }
+    const inner = renderChildren(node.children, preCtx)
+    return `<pre${attrStr}>${inner}</pre>`
+  }
+  if (tagName === 'code') {
+    const inner = renderChildren(node.children, ctx)
+    return ctx.inPre
+      ? `<code${attrStr}>${inner}</code>`
+      : `<code class="mdx-inline-code"${attrStr}>${inner}</code>`
   }
   const inner = renderChildren(node.children, ctx)
   if (tagName === 'table') {
@@ -1735,11 +1777,21 @@ function renderNode(node: MdastNode, ctx: RenderContext): string {
     case 'mdxJsxTextElement':
       return renderJsxElement(node, true, ctx)
 
-    case 'mdxFlowExpression':
+    case 'mdxFlowExpression': {
+      const staticNodes = convertStaticEstreeExpression(node)
+      if (staticNodes !== null) {
+        return renderChildren(staticNodes, ctx)
+      }
       return renderExpression(node.value ?? '', true, ctx)
+    }
 
-    case 'mdxTextExpression':
+    case 'mdxTextExpression': {
+      const staticNodes = convertStaticEstreeExpression(node)
+      if (staticNodes !== null) {
+        return renderChildren(staticNodes, ctx)
+      }
       return renderExpression(node.value ?? '', false, ctx)
+    }
 
     case 'html':
       return renderRawHtmlFallback(node.value ?? '')
@@ -1794,7 +1846,8 @@ export function renderMdxDocument(doc: ParsedMdxDocument): string {
     tabsCounter: 0,
     footnoteOrder: [],
     footnoteIndex: new Map(),
-    inSvg: false
+    inSvg: false,
+    inPre: false
   }
 
   const errorBanner = renderParseErrorBanner(doc)

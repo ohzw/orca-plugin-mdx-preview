@@ -1,9 +1,11 @@
+import { expandStaticEstreeNodes } from './estree-jsx'
 import {
   parseMarkdownAst,
   parseMdxAst,
   parseYaml,
   type MdastNode,
-  type MdastRoot
+  type MdastRoot,
+  type MdxAttribute
 } from './vendor/mdx-engine.js'
 
 export interface FrontmatterData {
@@ -130,13 +132,38 @@ export function slugifyHeading(text: string): string {
   return normalized || 'section'
 }
 
+function extractExplicitIdAttr(attributes?: MdxAttribute[]): string | null {
+  if (!Array.isArray(attributes)) return null
+  for (const attr of attributes) {
+    if (attr.type !== 'mdxJsxAttribute' || attr.name.toLowerCase() !== 'id') continue
+    if (typeof attr.value === 'string') {
+      const trimmed = attr.value.trim()
+      if (trimmed) return trimmed
+    } else if (attr.value && typeof attr.value.value === 'string') {
+      const raw = attr.value.value.trim()
+      const strMatch = /^(?:'([^'\\]*)'|"([^"\\]*)"|`([^`\\$]*)`)$/.exec(raw)
+      const extracted = (strMatch?.[1] ?? strMatch?.[2] ?? strMatch?.[3] ?? '').trim()
+      if (extracted) return extracted
+    }
+  }
+  return null
+}
+
+function getJsxHtmlHeadingDepth(node: MdastNode): number | null {
+  if (node.type !== 'mdxJsxFlowElement' && node.type !== 'mdxJsxTextElement') return null
+  if (typeof node.name !== 'string') return null
+  const match = /^h([1-6])$/.exec(node.name)
+  return match ? Number(match[1]) : null
+}
+
 function collectMetadata(
   nodes: MdastNode[],
   definitions: Map<string, LinkDefinition>,
   footnotes: Map<string, FootnoteDefinitionData>,
   headings: TocHeading[],
   headingIds: Map<MdastNode, string>,
-  slugCounts: Map<string, number>
+  slugCounts: Map<string, number>,
+  usedIds: Set<string>
 ): void {
   for (const node of nodes) {
     if (node.type === 'definition' && node.identifier && typeof node.url === 'string') {
@@ -157,18 +184,40 @@ function collectMetadata(
       continue
     }
 
-    if (node.type === 'heading' && typeof node.depth === 'number') {
+    if (
+      (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') &&
+      typeof node.name === 'string' &&
+      node.name.toLowerCase() === 'svg'
+    ) {
+      continue
+    }
+
+    const jsxHeadingDepth = getJsxHtmlHeadingDepth(node)
+    if ((node.type === 'heading' && typeof node.depth === 'number') || jsxHeadingDepth !== null) {
+      const depth = jsxHeadingDepth ?? (node.depth as number)
       const text = extractPlainText(node).trim()
-      const base = slugifyHeading(text)
-      const count = slugCounts.get(base) ?? 0
-      slugCounts.set(base, count + 1)
-      const id = count === 0 ? base : `${base}-${count}`
+      const explicitId = jsxHeadingDepth !== null ? extractExplicitIdAttr(node.attributes) : null
+      let id: string
+      if (explicitId) {
+        id = explicitId
+        usedIds.add(id)
+      } else {
+        const base = slugifyHeading(text)
+        let count = slugCounts.get(base) ?? 0
+        id = count === 0 ? base : `${base}-${count}`
+        while (usedIds.has(id)) {
+          count++
+          id = `${base}-${count}`
+        }
+        slugCounts.set(base, count + 1)
+        usedIds.add(id)
+      }
       headingIds.set(node, id)
-      headings.push({ id, text: text || 'Untitled section', depth: node.depth })
+      headings.push({ id, text: text || 'Untitled section', depth })
     }
 
     if (Array.isArray(node.children) && node.children.length > 0) {
-      collectMetadata(node.children, definitions, footnotes, headings, headingIds, slugCounts)
+      collectMetadata(node.children, definitions, footnotes, headings, headingIds, slugCounts, usedIds)
     }
   }
 }
@@ -238,13 +287,17 @@ export function parseMdxDocument(source: string): ParsedMdxDocument {
     bodyChildren.push(node)
   }
 
+  const expandedBodyChildren =
+    mode === 'mdx' ? expandStaticEstreeNodes(bodyChildren, source) : bodyChildren
+
   const definitions = new Map<string, LinkDefinition>()
   const footnotes = new Map<string, FootnoteDefinitionData>()
   const headings: TocHeading[] = []
   const headingIds = new Map<MdastNode, string>()
   const slugCounts = new Map<string, number>()
+  const usedIds = new Set<string>()
 
-  // Collect definitions & footnotes from the entire root, and headings from bodyChildren.
+  // Collect definitions & footnotes from the entire root, and headings from expandedBodyChildren.
   for (const node of root.children) {
     if (node.type === 'definition' && node.identifier && typeof node.url === 'string') {
       definitions.set(node.identifier.toLowerCase(), {
@@ -261,7 +314,15 @@ export function parseMdxDocument(source: string): ParsedMdxDocument {
     }
   }
 
-  collectMetadata(bodyChildren, definitions, footnotes, headings, headingIds, slugCounts)
+  collectMetadata(
+    expandedBodyChildren,
+    definitions,
+    footnotes,
+    headings,
+    headingIds,
+    slugCounts,
+    usedIds
+  )
 
   return {
     mode,
@@ -271,7 +332,7 @@ export function parseMdxDocument(source: string): ParsedMdxDocument {
     headingIds,
     definitions,
     footnotes,
-    children: bodyChildren,
+    children: expandedBodyChildren,
     parseError
   }
 }
