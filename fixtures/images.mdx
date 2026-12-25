@@ -1,0 +1,25 @@
+---
+title: Images in MDX
+description: A local PNG, a remote PNG, and a relative SVG, all displayed in the preview.
+---
+
+# Images in MDX
+
+<Cards cols={2}>
+  <Card title="Local PNG">
+    `./images/harbor.png`
+
+    ![Illustration of a sailboat at sunset](./images/harbor.png)
+  </Card>
+  <Card title="Remote PNG over https">
+    `https://raw.githubusercontent.com/...`
+
+    ![MDX Preview View settings, loaded from GitHub](https://raw.githubusercontent.com/ohzw/orca-plugin-mdx-preview/3b189d8b03a08e2898160b1f8bcfe8269a26e5df/docs/assets/view-settings-dark.png)
+  </Card>
+</Cards>
+
+## Relative SVG
+
+`./images/release-pipeline.svg`
+
+![Release pipeline from commit to stable](./images/release-pipeline.svg)

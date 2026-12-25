@@ -22,10 +22,22 @@
 
 ---
 
+## Images Are Displayed
+
+Images in your `.mdx` files show up in the preview: local PNG, JPEG, GIF, WebP and SVG files with relative paths, and remote `https://` images. There is nothing to configure.
+
+<p align="center">
+  <img src="./docs/assets/images-dark.png" alt="MDX Preview in Orca displaying a local PNG, a remote PNG loaded over https, and a relative SVG diagram" width="92%" />
+</p>
+
+---
+
 ## Highlights
 
+- **Local & Remote Images**: Displays relative images (PNG, JPEG, GIF, WebP, SVG) and remote `https://` images. SVGs that use `currentColor` or theme variables follow Orca's light or dark theme.
 - **Orca-Native Look & Typography**: Matches Orca's native Markdown preview surfaces, spacing, and Light/Dark themes via `--orca-*` CSS variables, and tracks Orca's editor font settings (`editor.readTypography` / `editor.typography.changed`) while keeping prose in proportional sans-serif and code in monospace.
-- **Zero `eval` AST Rendering + Automatic Cross-Platform Local & Remote Images**: Parses MDX, GFM, YAML frontmatter, and syntax highlighting 100% locally inside an isolated custom editor frame. A cross-platform `trusted-worker` (`workspace:read`, `settings:own`, `storage:own` — pure Node.js, zero OS-specific commands) automatically locates `.mdx` documents inside or outside registered Orca projects via multi-stage content-fingerprint resolution + persistent MRU directory history, resolves relative/Windows/POSIX/Japanese NFC-NFD/`file://` local images (with suffix-match fallback for unsaved/attachment copies), streams >1 MiB images in 384 KiB chunks into `blob:` URLs with theme-aware SVG rendering (`currentColor` and theme CSS variables synced with Orca Light/Dark modes), and optionally fetches `http(s)` images with strict SSRF protection.
+- **Zero `eval` AST Rendering**: Parses MDX, GFM, YAML frontmatter, and syntax highlighting 100% locally inside an isolated custom editor frame.
+- **Finds Image Files for You**: A cross-platform `trusted-worker` (`workspace:read`, `settings:own`, `storage:own` — pure Node.js, zero OS-specific commands) automatically locates `.mdx` documents inside or outside registered Orca projects via multi-stage content-fingerprint resolution + persistent MRU directory history, resolves relative/Windows/POSIX/Japanese NFC-NFD/`file://` local images (with suffix-match fallback for unsaved/attachment copies), streams >1 MiB images in 384 KiB chunks into `blob:` URLs, and optionally fetches `http(s)` images with strict SSRF protection.
 - **Read-Only Live Sync**: Registers as the default previewer for `.mdx` files (keeping Orca's **Source** view one click away in the tab header) and streams external edits via `orca.document.session()` without ever writing back to disk or resetting scroll position.
 - **Documentation-Ready Components & Safe Fallback**: Renders YAML frontmatter cards, collapsible `import`/`export` bars, built-in docs components (`<Callout>`, `<Tabs>`, `<Steps>`, `<Cards>`, `<Details>`, `<Badge>`, `<Kbd>`), sanitized inline `<svg>` diagrams, static JSX and `frontmatter.*` expressions, and structured cards for unknown JSX — plus graceful Markdown fallback with line/column diagnostics when a file has syntax errors mid-edit.
 
@@ -71,7 +83,7 @@ Adjust reading layout directly from the topbar **View** button without re-parsin
 Interactive documentation primitives, sanitized inline `<svg>` diagrams, automatic local and remote image rendering (with graceful fallback cards when missing or disabled), and structured preview cards for custom JSX components all render seamlessly alongside GFM Markdown.
 
 <p align="center">
-  <img src="./docs/assets/components-svg-dark.png" alt="Component Showcase featuring interactive Tabs, Steps, Cards, expanded Details, inline SVG diagram, image placeholders, and CustomChart card" width="92%" />
+  <img src="./docs/assets/components-svg-dark.png" alt="Component Showcase featuring interactive Tabs, Steps, Cards, expanded Details, inline SVG diagram, a local and a remote image, and CustomChart card" width="92%" />
 </p>
 
 | Category | Supported Tags & Syntax | Behavior |
@@ -195,7 +207,7 @@ flowchart LR
 
 ## Development & Verification
 
-Public test fixtures live in [`fixtures/sample.mdx`](./fixtures/sample.mdx) (full feature showcase), [`fixtures/static-jsx.mdx`](./fixtures/static-jsx.mdx) (static JSX expressions, HTML as JSX, and a theme-aware SVG), and [`fixtures/malformed.mdx`](./fixtures/malformed.mdx) (unclosed JSX & `<script>` sanitization fallback).
+Public test fixtures live in [`fixtures/sample.mdx`](./fixtures/sample.mdx) (full feature showcase), [`fixtures/images.mdx`](./fixtures/images.mdx) (local, remote, and SVG images), [`fixtures/static-jsx.mdx`](./fixtures/static-jsx.mdx) (static JSX expressions, HTML as JSX, and a theme-aware SVG), and [`fixtures/malformed.mdx`](./fixtures/malformed.mdx) (unclosed JSX & `<script>` sanitization fallback).
 
 ```sh
 # Validate manifest, grants, and plugin structure
