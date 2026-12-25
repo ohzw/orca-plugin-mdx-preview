@@ -27,6 +27,13 @@ export interface MdxJsxExpressionAttribute {
 
 export type MdxAttribute = MdxJsxAttribute | MdxJsxExpressionAttribute
 
+export interface EstreeNode {
+  type: string
+  start?: number
+  end?: number
+  [key: string]: unknown
+}
+
 export interface MdastNode {
   type: string
   value?: string
@@ -50,7 +57,10 @@ export interface MdastNode {
   position?: AstPosition
   data?: {
     estree?: {
-      body?: Array<{ type?: string }>
+      type?: string
+      start?: number
+      end?: number
+      body?: EstreeNode[]
     }
   }
 }

@@ -1,6 +1,7 @@
 import { assert, describe, test } from 'orca/testing'
 import { parseMdxDocument } from './parser'
 import { classifyImageUrl, classifyUrl, renderMdx, resolveFrontmatterExpression } from './renderer'
+import { MDX_PREVIEW_STYLES } from './styles'
 
 describe('frontmatter & ESM extraction', () => {
   test('parses YAML frontmatter into a metadata card', () => {
@@ -265,6 +266,162 @@ describe('built-in MDX components & unknown JSX fallback', () => {
     const { html } = renderMdx('{/* hidden comment */}\n\nValue is {user.name}.')
     assert.doesNotMatch(html, /hidden comment/)
     assert.match(html, /\{user\.name\}/)
+  })
+})
+
+describe('static ESTree JSX expressions (A-1)', () => {
+  test('renders parenthesized static JSX trees, fragments, literals, SVG, and member components without eval', () => {
+    const source = [
+      '---',
+      'author: Ada',
+      '---',
+      '',
+      '# Top Heading',
+      '',
+      '<div className="wrapper">',
+      '{(<div>',
+      '  <section>',
+      '    <h2 id={"sec-overview"} tabIndex={-1}>{"Overview"}</h2>',
+      '    <p>{"Written by "}{frontmatter.author}{` (`}{computeScore(1)}{")"}</p>',
+      '    <><span>{"Frag A"}</span>{" "}<span>{"Frag B"}</span></>',
+      '    <props.components.Banner file={"hero.png"} alt={"Hero banner"} />',
+      '    <Ui.Badge count={-1} active={true} />',
+      '    <svg viewBox={"0 0 120 40"} role={"img"} aria-label={"Mini chart"}>',
+      '      <rect x={"2"} y={"2"} width={"116"} height={"36"} fill={"#ffffff"} stroke={"#0f766e"} strokeWidth={"2"} />',
+      '      <text x={"60"} y={"24"} textAnchor={"middle"}>{"Chart"}</text>',
+      '    </svg>',
+      '    <output id={"calc-out"}>{"42"}</output>',
+      '  </section>',
+      '</div>)}',
+      '</div>'
+    ].join('\n')
+
+    const { html, doc } = renderMdx(source)
+    assert.equal(doc.mode, 'mdx')
+    assert.doesNotMatch(html, /class="mdx-expr-block"/)
+    assert.match(html, /id="sec-overview"[^>]*class="mdx-heading mdx-h2"/)
+    assert.match(html, /Overview/)
+    assert.match(html, /data-frontmatter-expr="frontmatter\.author"[^>]*>Ada</)
+    assert.match(html, /class="mdx-expr-chip"[^>]*>\{computeScore\(1\)\}</)
+    assert.match(html, /<span>Frag A<\/span> <span>Frag B<\/span>/)
+    assert.match(html, /class="mdx-custom-component is-self-closing"[^>]*data-component-name="props\.components\.Banner"/)
+    assert.match(html, />"hero\.png"</)
+    assert.match(html, />"Hero banner"</)
+    assert.match(html, /class="mdx-custom-component is-self-closing"[^>]*data-component-name="Ui\.Badge"/)
+    assert.match(html, /\{-1\}/)
+    assert.match(html, /class="mdx-svg-wrap"/)
+    assert.match(html, /stroke-width="2"/)
+    assert.match(html, /text-anchor="middle"/)
+    assert.match(html, /<output id="calc-out">42<\/output>/)
+    assert.deepEqual(
+      doc.headings.map((h) => ({ id: h.id, text: h.text, depth: h.depth })),
+      [
+        { id: 'top-heading', text: 'Top Heading', depth: 1 },
+        { id: 'sec-overview', text: 'Overview', depth: 2 }
+      ]
+    )
+  })
+
+  test('enforces full XSS sanitization inside static ESTree JSX expressions', () => {
+    const source = [
+      '{(<div>',
+      '  <script>{"alert(1)"}</script>',
+      '  <button type="button" onClick={handler}>{"Hidden"}</button>',
+      '  <a href={"javascript:alert(2)"}>{"Bad"}</a>',
+      '  <a href={"https://example.com"} onClick={handler}>{"Good"}</a>',
+      '</div>)}'
+    ].join('\n')
+
+    const { html } = renderMdx(source)
+    assert.doesNotMatch(html, /<script/i)
+    assert.doesNotMatch(html, /<button/i)
+    assert.doesNotMatch(html, /onclick/i)
+    assert.doesNotMatch(html, /javascript:/i)
+    assert.match(html, /data-blocked-url="true"/)
+    assert.match(html, /data-external-url="https:\/\/example\.com"/)
+  })
+
+  test('keeps dynamic top-level flow expressions as readable pre-wrapped fallback blocks', () => {
+    const { html } = renderMdx('{items.map((item) => (\n  <li key={item}>{item}</li>\n))}')
+    assert.match(html, /class="mdx-expr-block"/)
+    assert.match(html, /items\.map/)
+    assert.match(MDX_PREVIEW_STYLES, /\.mdx-expr-code\s*\{[^}]*white-space:\s*pre-wrap;[^}]*word-break:\s*break-word;/s)
+  })
+})
+
+describe('HTML-as-JSX headings, code, block unwrapping, and prose typography (A-3..A-6)', () => {
+  test('collects HTML JSX headings into TOC with explicit IDs or generated slugs and styles them like Markdown headings', () => {
+    const source = [
+      '# Doc Title',
+      '',
+      '<section><h2 id="explicit-sec">Explicit Section</h2><h3>Generated Sub</h3><h3>Generated Sub</h3></section>',
+      '',
+      '{(<div><h2 id={"expr-sec"}>{"From Expr"}</h2><h4>{"Expr Auto"}</h4></div>)}'
+    ].join('\n')
+
+    const { html, doc } = renderMdx(source)
+    assert.deepEqual(
+      doc.headings.map((h) => ({ id: h.id, text: h.text, depth: h.depth })),
+      [
+        { id: 'doc-title', text: 'Doc Title', depth: 1 },
+        { id: 'explicit-sec', text: 'Explicit Section', depth: 2 },
+        { id: 'generated-sub', text: 'Generated Sub', depth: 3 },
+        { id: 'generated-sub-1', text: 'Generated Sub', depth: 3 },
+        { id: 'expr-sec', text: 'From Expr', depth: 2 },
+        { id: 'expr-auto', text: 'Expr Auto', depth: 4 }
+      ]
+    )
+    assert.match(html, /<h2 id="explicit-sec" class="mdx-heading mdx-h2"><a class="mdx-anchor" href="#explicit-sec"/)
+    assert.match(html, /<h3 id="generated-sub" class="mdx-heading mdx-h3">/)
+    assert.match(html, /<h3 id="generated-sub-1" class="mdx-heading mdx-h3">/)
+    assert.match(html, /<h2 id="expr-sec" class="mdx-heading mdx-h2">/)
+    assert.match(html, /<h4 id="expr-auto" class="mdx-heading mdx-h4">/)
+  })
+
+  test('applies inline code class to HTML JSX <code> outside <pre> while preserving <pre><code>', () => {
+    const source = [
+      '<p>Use <code>inline_flag</code> here.</p>',
+      '',
+      '<pre><code>const blockCode = true</code></pre>'
+    ].join('\n')
+
+    const { html } = renderMdx(source)
+    assert.match(html, /<code class="mdx-inline-code">inline_flag<\/code>/)
+    assert.match(html, /<pre><code>const blockCode = true<\/code><\/pre>/)
+    assert.doesNotMatch(html, /<pre><code class="mdx-inline-code">/)
+  })
+
+  test('unwraps single-line block HTML JSX tags instead of nesting them inside <p>', () => {
+    const source = [
+      '<header>Top bar</header>',
+      '',
+      '<p>Single paragraph</p>',
+      '',
+      '<dl><dt>Term</dt><dd>Definition</dd></dl>',
+      '',
+      '<footer>Footer note</footer>',
+      '',
+      '<nav><a href="#top">Top</a></nav>'
+    ].join('\n')
+
+    const { html } = renderMdx(source)
+    assert.doesNotMatch(html, /<p>\s*<(?:header|p|dl|footer|nav)\b/)
+    assert.match(html, /<header>Top bar<\/header>/)
+    assert.match(html, /<p>Single paragraph<\/p>/)
+    assert.match(html, /<dl><dt>Term<\/dt><dd>Definition<\/dd><\/dl>/)
+    assert.match(html, /<footer>Footer note<\/footer>/)
+    assert.match(html, /<nav><a /)
+  })
+
+  test('allows read-only <output>, keeps <button> blocked, and ships prose styles for dl/caption/footer', () => {
+    const { html } = renderMdx('<output id="status">OK</output><button type="button">Action</button>')
+    assert.match(html, /<output id="status">OK<\/output>/)
+    assert.doesNotMatch(html, /<button/i)
+    assert.match(MDX_PREVIEW_STYLES, /\.mdx-prose dl\b/)
+    assert.match(MDX_PREVIEW_STYLES, /\.mdx-prose dt\b/)
+    assert.match(MDX_PREVIEW_STYLES, /\.mdx-prose dd\b/)
+    assert.match(MDX_PREVIEW_STYLES, /\.mdx-table-wrap caption\b/)
+    assert.match(MDX_PREVIEW_STYLES, /\.mdx-prose footer\b/)
   })
 })
 

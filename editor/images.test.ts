@@ -124,8 +124,45 @@ describe('editor chunked image fetcher', () => {
     )
     const patched = new TextDecoder().decode(prepareSvgBlobBytes(themedSvg, tokens))
     assert.match(patched, /width="660" height="460"/)
+    assert.match(patched, /color-scheme:dark/)
     assert.match(patched, /--primary:#4493f8/)
+    assert.match(patched, /--primary-foreground:#ffffff/)
+    assert.match(patched, /--muted:#262626/)
+    assert.match(patched, /--secondary:#2a2a2e/)
+    assert.match(patched, /--secondary-foreground:#f0f0f0/)
+    assert.match(patched, /--card-foreground:#f0f0f0/)
+    assert.match(patched, /--accent-foreground:#ffffff/)
+    assert.match(patched, /--ring:#4493f8/)
+    assert.match(patched, /--diagram-line:#a1a1aa/)
     assert.match(patched, /color:#f0f0f0/)
+
+    // Appends injected theme <style> before </svg> so host dark theme wins over embedded light :root fallback
+    const embeddedRootSvg = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect fill="var(--muted)"/><style>:root{--muted:#f5f5f5;}</style></svg>'
+    )
+    const patchedEmbedded = new TextDecoder().decode(prepareSvgBlobBytes(embeddedRootSvg, tokens))
+    const embeddedIdx = patchedEmbedded.indexOf('--muted:#f5f5f5')
+    const injectedIdx = patchedEmbedded.indexOf('--muted:#262626')
+    assert.ok(embeddedIdx >= 0 && injectedIdx > embeddedIdx)
+
+    // Light theme tokens inject light defaults & color-scheme:light
+    const lightTokens = {
+      colorScheme: 'light' as const,
+      color: '#0a0a0a',
+      background: '#ffffff',
+      primary: '#0969da',
+      mutedForeground: '#52525b',
+      border: '#d4d4d8',
+      card: '#ffffff',
+      fontSans: 'system-ui, sans-serif'
+    }
+    const canvasFallbackSvg = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><rect fill="var(--muted, Canvas)" stroke="var(--diagram-line, CanvasText)"/></svg>'
+    )
+    const patchedLight = new TextDecoder().decode(prepareSvgBlobBytes(canvasFallbackSvg, lightTokens))
+    assert.match(patchedLight, /color-scheme:light/)
+    assert.match(patchedLight, /--muted:#f4f4f5/)
+    assert.match(patchedLight, /--diagram-line:#52525b/)
 
     const explicitSvg = Buffer.from(
       '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 100 50"><rect fill="#16a34a" width="100" height="50"/></svg>'
