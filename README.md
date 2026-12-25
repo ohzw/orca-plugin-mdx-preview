@@ -27,7 +27,7 @@
 - **Orca-Native Look & Typography**: Matches Orca's native Markdown preview surfaces, spacing, and Light/Dark themes via `--orca-*` CSS variables, and tracks Orca's editor font settings (`editor.readTypography` / `editor.typography.changed`) while keeping prose in proportional sans-serif and code in monospace.
 - **Zero `eval` AST Rendering + Automatic Cross-Platform Local & Remote Images**: Parses MDX, GFM, YAML frontmatter, and syntax highlighting 100% locally inside an isolated custom editor frame. A cross-platform `trusted-worker` (`workspace:read`, `settings:own`, `storage:own` — pure Node.js, zero OS-specific commands) automatically locates `.mdx` documents inside or outside registered Orca projects via multi-stage content-fingerprint resolution + persistent MRU directory history, resolves relative/Windows/POSIX/Japanese NFC-NFD/`file://` local images (with suffix-match fallback for unsaved/attachment copies), streams >1 MiB images in 384 KiB chunks into `blob:` URLs with theme-aware SVG rendering (`currentColor` and theme CSS variables synced with Orca Light/Dark modes), and optionally fetches `http(s)` images with strict SSRF protection.
 - **Read-Only Live Sync**: Registers as the default previewer for `.mdx` files (keeping Orca's **Source** view one click away in the tab header) and streams external edits via `orca.document.session()` without ever writing back to disk or resetting scroll position.
-- **Documentation-Ready Components & Safe Fallback**: Renders YAML frontmatter cards, collapsible `import`/`export` bars, built-in docs components (`<Callout>`, `<Tabs>`, `<Steps>`, `<Cards>`, `<Details>`, `<Badge>`, `<Kbd>`), sanitized inline `<svg>` diagrams, static `frontmatter.*` expressions, and structured cards for unknown JSX — plus graceful Markdown fallback with line/column diagnostics when a file has syntax errors mid-edit.
+- **Documentation-Ready Components & Safe Fallback**: Renders YAML frontmatter cards, collapsible `import`/`export` bars, built-in docs components (`<Callout>`, `<Tabs>`, `<Steps>`, `<Cards>`, `<Details>`, `<Badge>`, `<Kbd>`), sanitized inline `<svg>` diagrams, static JSX and `frontmatter.*` expressions, and structured cards for unknown JSX — plus graceful Markdown fallback with line/column diagnostics when a file has syntax errors mid-edit.
 
 ---
 
@@ -83,7 +83,31 @@ Interactive documentation primitives, sanitized inline `<svg>` diagrams, automat
 | **Disclosures** | `<Details>`, `<Accordion>`, `<AccordionGroup>` | Native collapsible disclosures with recursive Markdown rendering |
 | **Inline UI** | `<Badge>`, `<Tag>`, `<Pill>`, `<Kbd>` | Status pills (`neutral`, `accent`, `info`, `success`, `warning`, `danger`) and keycaps |
 | **Inline SVG** | Allowlisted `<svg>` shapes, `<defs>`, `<marker>`, gradients, `<text>`, and safe `<a>` | Strict attribute & URL sanitization; blocks `<foreignObject>`, SMIL animation tags, scripts, and external refs |
-| **Unknown JSX & Expressions** | Any custom `<Component prop={...}>`, `{frontmatter.*}`, `{expr}` | Custom tags render as AST preview cards with formatted props and rendered children; safe `frontmatter.*` paths resolve statically without `eval`, while other expressions appear as inert chips |
+| **HTML as JSX** | `<section>`, `<h1>`–`<h6>`, `<p>`, `<code>`, `<dl>`, `<output>`, and other allowlisted tags | Styled like their Markdown equivalents; headings get anchors and appear in **Outline** |
+| **Unknown JSX & Expressions** | Any custom `<Component prop={...}>`, `{(<div>...</div>)}`, `{"text"}`, `{frontmatter.*}`, `{expr}` | Custom tags render as AST preview cards with formatted props and rendered children; static JSX, string and number literals, and safe `frontmatter.*` paths render without `eval`, while other expressions appear as inert chips or code blocks |
+
+### Static JSX Expressions & HTML Headings
+
+JSX wrapped in an expression, such as `{(<section>...</section>)}`, renders as content without running any code. Headings written as `<h2>` or `<h3>` appear in **Outline**, and `<code>` and `<dl>` get the same prose styling as Markdown. Expressions that need to run, such as `{getBuildNumber()}`, stay as chips.
+
+<p align="center">
+  <img src="./docs/assets/static-jsx-dark.png" alt="Release Handbook document rendered from a static JSX expression and HTML tags, with inline code, a definition list, and the Outline panel listing its headings" width="92%" />
+</p>
+
+### Theme-Aware SVG Diagrams
+
+Local `.svg` files that use `currentColor` or theme variables such as `var(--primary)`, `var(--card)`, and `var(--border)` follow Orca's active theme.
+
+<table>
+  <tr>
+    <th width="50%">Dark Theme</th>
+    <th width="50%">Light Theme</th>
+  </tr>
+  <tr>
+    <td><img src="./docs/assets/svg-diagram-dark.png" alt="Release pipeline SVG diagram in dark theme colors" width="100%" /></td>
+    <td><img src="./docs/assets/svg-diagram-light.png" alt="The same release pipeline SVG diagram in light theme colors" width="100%" /></td>
+  </tr>
+</table>
 
 ### Graceful Parse Error Fallback
 
@@ -171,7 +195,7 @@ flowchart LR
 
 ## Development & Verification
 
-Public test fixtures live in [`fixtures/sample.mdx`](./fixtures/sample.mdx) (full feature showcase) and [`fixtures/malformed.mdx`](./fixtures/malformed.mdx) (unclosed JSX & `<script>` sanitization fallback).
+Public test fixtures live in [`fixtures/sample.mdx`](./fixtures/sample.mdx) (full feature showcase), [`fixtures/static-jsx.mdx`](./fixtures/static-jsx.mdx) (static JSX expressions, HTML as JSX, and a theme-aware SVG), and [`fixtures/malformed.mdx`](./fixtures/malformed.mdx) (unclosed JSX & `<script>` sanitization fallback).
 
 ```sh
 # Validate manifest, grants, and plugin structure

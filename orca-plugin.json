@@ -18,12 +18,6 @@
   },
   "screenshots": [
     {
-      "path": "docs/assets/hero-dark.png",
-      "alt": "MDX Preview in Orca dark theme showing frontmatter, callouts, GFM table, and code highlighting",
-      "caption": "Dark theme preview with YAML frontmatter, callouts, and syntax highlighting",
-      "theme": "dark"
-    },
-    {
       "path": "docs/assets/hero-light.png",
       "alt": "MDX Preview in Orca light theme showing frontmatter, callouts, GFM table, and code highlighting",
       "caption": "Light theme preview following Orca color tokens",
@@ -39,6 +33,18 @@
       "path": "docs/assets/components-svg-dark.png",
       "alt": "Built-in documentation components including Tabs, Steps, Cards, Details, sanitized inline SVG, and custom JSX preview cards",
       "caption": "Interactive documentation components, inline SVG, and unknown JSX cards",
+      "theme": "dark"
+    },
+    {
+      "path": "docs/assets/static-jsx-dark.png",
+      "alt": "Document rendered from a static JSX expression and HTML tags, with inline code, a definition list, and the Outline panel open",
+      "caption": "Static JSX expressions and HTML headings, listed in Outline",
+      "theme": "dark"
+    },
+    {
+      "path": "docs/assets/svg-diagram-dark.png",
+      "alt": "Release pipeline SVG diagram drawn in Orca's dark theme colors",
+      "caption": "Local SVG diagrams that follow the active theme",
       "theme": "dark"
     },
     {

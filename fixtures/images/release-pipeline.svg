@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 10 800 300" role="img" aria-label="Release pipeline from commit to stable">
+  <style>
+    :root {
+      --foreground: #18181b;
+      --muted: #f4f4f5;
+      --muted-foreground: #52525b;
+      --card: #ffffff;
+      --border: #d4d4d8;
+      --primary: #0969da;
+      --primary-foreground: #ffffff;
+      --diagram-line: #71717a;
+    }
+    text { font-family: var(--room-font, system-ui, sans-serif); text-anchor: middle; }
+    .title { font-size: 16px; font-weight: 600; fill: currentColor; }
+    .note { font-size: 12.5px; fill: var(--muted-foreground); }
+    .box { fill: var(--card); stroke: var(--border); stroke-width: 1.5; }
+    .line { fill: none; stroke: var(--diagram-line); stroke-width: 1.5; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--diagram-line)" />
+    </marker>
+  </defs>
+  <rect y="10" width="800" height="300" fill="var(--muted)" />
+  <rect class="box" x="32" y="56" width="152" height="76" rx="10" />
+  <text class="title" x="108" y="90">Commit</text>
+  <text class="note" x="108" y="112">main branch</text>
+  <path class="line" d="M 184 94 H 226" marker-end="url(#arrow)" />
+  <rect class="box" x="228" y="56" width="152" height="76" rx="10" />
+  <text class="title" x="304" y="90">Build</text>
+  <text class="note" x="304" y="112">lint, test, bundle</text>
+  <path class="line" d="M 380 94 H 422" marker-end="url(#arrow)" />
+  <rect x="424" y="56" width="152" height="76" rx="10" fill="var(--primary)" />
+  <text class="title" x="500" y="90" style="fill: var(--primary-foreground)">Canary</text>
+  <text class="note" x="500" y="112" style="fill: var(--primary-foreground)">5% of traffic</text>
+  <path class="line" d="M 576 94 H 618" marker-end="url(#arrow)" />
+  <rect class="box" x="620" y="56" width="152" height="76" rx="10" />
+  <text class="title" x="696" y="90">Stable</text>
+  <text class="note" x="696" y="112">all traffic</text>
+  <path class="line" d="M 500 132 V 194" stroke-dasharray="5 5" marker-end="url(#arrow)" />
+  <text class="note" x="566" y="168">checks fail</text>
+  <rect class="box" x="424" y="196" width="152" height="68" rx="10" />
+  <text class="title" x="500" y="227">Rollback</text>
+  <text class="note" x="500" y="248">previous build</text>
+  <path class="line" d="M 424 230 H 304 V 134" stroke-dasharray="5 5" marker-end="url(#arrow)" />
+  <text class="note" x="364" y="220">fix and retry</text>
+</svg>

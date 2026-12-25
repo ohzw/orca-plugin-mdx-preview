@@ -1,0 +1,40 @@
+---
+title: Release Handbook
+description: Static JSX expressions, HTML-as-JSX, and theme-aware SVG diagrams in one document.
+author: Docs Team
+status: stable
+---
+
+# Release Handbook
+
+{(
+  <section>
+    <h2 id={"release-checklist"}>{"Release checklist"}</h2>
+    <p>
+      {"Owned by "}<strong>{frontmatter.author}</strong>{". Run "}<code>npm run build</code>{" before tagging, then wait for "}<Badge variant="success">{"3 checks"}</Badge>{` to pass.`}
+    </p>
+    <dl>
+      <dt>Canary</dt>
+      <dd>Ships to <code>{"5%"}</code> of traffic for the first hour.</dd>
+      <dt>Stable</dt>
+      <dd>Promoted once <code>error_rate</code> stays below <code>{0.1}</code>.</dd>
+      <dt>Rollback</dt>
+      <dd>Run <code>deploy --to previous</code> and open an incident.</dd>
+    </dl>
+  </section>
+)}
+
+<section>
+  <h2 id="environments">Environments</h2>
+  <p>Each environment reads <code>APP_ENV</code> at startup.</p>
+  <h3>Staging</h3>
+  <p>Mirrors production with sample data. Resets every night.</p>
+  <h3>Production</h3>
+  <p>Serves live traffic. Current build: {getBuildNumber()}</p>
+</section>
+
+## Release pipeline
+
+The diagram is a standalone `.svg` file that uses `var(--primary)`, `var(--card)`, `var(--border)`, and `currentColor`.
+
+![Release pipeline from commit to stable](./images/release-pipeline.svg)
