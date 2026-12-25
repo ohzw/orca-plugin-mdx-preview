@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "mdx-preview",
   "name": "MDX Preview",
-  "version": "0.1.0",
-  "description": "AST-based, sandboxed read-only previewer for .mdx documents with YAML frontmatter, GFM, syntax highlighting, and interactive documentation components.",
+  "version": "0.2.0",
+  "description": "AST-based read-only previewer for .mdx documents with YAML frontmatter, GFM, syntax highlighting, interactive documentation components, and automatic local/remote image rendering via a trusted worker.",
   "author": {
     "name": "ohzw",
     "url": "https://github.com/ohzw"
@@ -13,8 +13,20 @@
   "engines": {
     "orca": ">=1.4.257"
   },
-  "execution": "sandboxed-ui",
+  "execution": "trusted-worker",
   "pluginApi": 1,
+  "main": "worker/index.ts",
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "storage:own"
+    }
+  ],
   "contributes": {
     "customEditors": [
       {
@@ -26,6 +38,22 @@
         "priority": "default",
         "entry": "editor/main.ts",
         "frame": "isolated"
+      }
+    ],
+    "settings": [
+      {
+        "key": "extraFolders",
+        "title": "Extra folders (Optional)",
+        "description": "Usually not needed: open .mdx files and their relative images are resolved automatically. Only add local folder paths here if you want them permanently indexed for unsaved/attachment copies (newline or comma-separated; supports ~/ expansion).",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "loadRemoteImages",
+        "title": "Load remote images",
+        "description": "Fetch remote http:// and https:// images through the plugin worker.",
+        "type": "boolean",
+        "default": true
       }
     ]
   }

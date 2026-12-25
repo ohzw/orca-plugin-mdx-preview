@@ -1,0 +1,607 @@
+import '../shared/protocol'
+import { computeDocumentFingerprint } from '../shared/fingerprint'
+import {
+  MAX_IMAGE_BYTES,
+  type ImageMissingReason,
+  type ImageRequestInput,
+  type ImageRequestOutput,
+  type LocateInput,
+  type LocateOutput
+} from '../shared/protocol'
+
+const MAX_CONCURRENT_IMAGES = 4
+
+export interface CachedBlobEntry {
+  blobUrl: string
+  etag: string
+  mime: string
+  size: number
+}
+
+export interface ImageWorkerBridge {
+  locate(input: LocateInput): Promise<LocateOutput>
+  fetchImage(input: ImageRequestInput): Promise<ImageRequestOutput>
+}
+
+export interface ImageLoaderOptions {
+  bridge?: ImageWorkerBridge
+  createObjectURL?: (blob: Blob) => string
+  revokeObjectURL?: (url: string) => void
+  concurrency?: number
+}
+
+/** Decodes a sequence of base64 chunks into a single Uint8Array. */
+export function decodeBase64ChunksToBytes(chunks: readonly string[], expectedSize?: number): Uint8Array {
+  const decodedParts: Uint8Array[] = []
+  let totalLength = 0
+
+  for (const chunk of chunks) {
+    if (!chunk) continue
+    const binary = atob(chunk)
+    const part = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i++) {
+      part[i] = binary.charCodeAt(i)
+    }
+    decodedParts.push(part)
+    totalLength += part.length
+  }
+
+  if (expectedSize !== undefined && totalLength !== expectedSize) {
+    throw new Error(`Decoded image size mismatch: expected ${expectedSize}, got ${totalLength}`)
+  }
+
+  const out = new Uint8Array(totalLength)
+  let offset = 0
+  for (const part of decodedParts) {
+    out.set(part, offset)
+    offset += part.length
+  }
+  return out
+}
+
+export type FetchChunkedOutcome =
+  | { status: 'unchanged'; etag: string }
+  | { status: 'loaded'; bytes: Uint8Array; mime: string; etag: string; size: number }
+  | { status: 'missing'; reason?: ImageMissingReason; message?: string }
+
+/**
+ * Fetches an image sequentially in chunks via the worker bridge.
+ * Retries once from offset 0 if the file's etag changes mid-transfer.
+ */
+export async function fetchImageChunked(
+  bridge: ImageWorkerBridge,
+  baseInput: Omit<ImageRequestInput, 'offset'>,
+  cachedEtag?: string
+): Promise<FetchChunkedOutcome> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let offset = 0
+    let expectedEtag: string | null = null
+    let expectedSize = 0
+    let mime = ''
+    const base64Chunks: string[] = []
+    let restarted = false
+
+    while (true) {
+      const payload: ImageRequestInput = {
+        ...baseInput,
+        offset
+      }
+      if (offset === 0 && cachedEtag) {
+        payload.etag = cachedEtag
+      }
+      const response = await bridge.fetchImage(payload)
+
+      if (response.status === 'unchanged') {
+        return { status: 'unchanged', etag: response.etag }
+      }
+
+      if (response.status === 'missing') {
+        return { status: 'missing', reason: response.reason, message: response.message }
+      }
+
+      if (response.size > MAX_IMAGE_BYTES) {
+        return { status: 'missing', reason: 'too-large' }
+      }
+
+      if (offset === 0) {
+        expectedEtag = response.etag
+        expectedSize = response.size
+        mime = response.mime
+      } else if (response.etag !== expectedEtag || response.size !== expectedSize) {
+        // File changed on disk between chunks — restart once from offset 0
+        restarted = true
+        break
+      }
+
+      base64Chunks.push(response.data)
+      if (response.done) {
+        const bytes = decodeBase64ChunksToBytes(base64Chunks, expectedSize)
+        return {
+          status: 'loaded',
+          bytes,
+          mime,
+          etag: expectedEtag ?? response.etag,
+          size: expectedSize
+        }
+      }
+
+      const decodedChunkLen =
+        response.data.length > 0
+          ? Math.floor((response.data.length * 3) / 4) -
+            (response.data.endsWith('==') ? 2 : response.data.endsWith('=') ? 1 : 0)
+          : 0
+
+      if (decodedChunkLen <= 0) {
+        return { status: 'missing', reason: 'fetch-error', message: 'Empty non-final image chunk' }
+      }
+
+      offset += decodedChunkLen
+      if (offset > expectedSize) {
+        return { status: 'missing', reason: 'fetch-error', message: 'Image chunk offset overflow' }
+      }
+    }
+
+    if (!restarted) break
+  }
+
+  return { status: 'missing', reason: 'fetch-error', message: 'Image changed during transfer' }
+}
+
+function createDefaultBridge(): ImageWorkerBridge | null {
+  if (typeof orca === 'undefined' || !orca?.plugin?.request) {
+    return null
+  }
+  return {
+    locate: (input) => orca.plugin.request('mdx.locate', input),
+    fetchImage: (input) => orca.plugin.request('mdx.image', input)
+  }
+}
+
+function describeMissingState(
+  kind: string,
+  reason?: ImageMissingReason
+): { badge: string; hint: string } {
+  if (reason === 'remote-disabled') {
+    return {
+      badge: 'Remote images disabled',
+      hint: 'Enable "Load remote images" in MDX Preview settings to display external URLs.'
+    }
+  }
+  if (reason === 'too-large') {
+    return {
+      badge: 'Image too large',
+      hint: 'Images larger than 24 MiB are skipped in preview.'
+    }
+  }
+  if (reason === 'blocked') {
+    return {
+      badge: 'Blocked image URL',
+      hint: 'Blocked for security (private/local network or disallowed scheme).'
+    }
+  }
+  if (reason === 'fetch-error' || (kind === 'external' && reason === 'unsupported')) {
+    return {
+      badge: 'External image unavailable',
+      hint: 'Could not load remote image.'
+    }
+  }
+  return {
+    badge: 'Relative asset · Not found',
+    hint: 'If this is an unsaved or attached copy from an external folder, you can optionally add that folder in MDX Preview\'s Extra folders setting.'
+  }
+}
+
+function applyLoadingState(figure: HTMLElement): void {
+  figure.dataset.mdxImage = 'loading'
+  figure.classList.add('is-loading')
+  const badge = figure.querySelector<HTMLElement>('.mdx-image-placeholder-badge')
+  if (badge) {
+    badge.textContent = 'Loading…'
+  }
+  const hint = figure.querySelector<HTMLElement>('.mdx-image-placeholder-hint')
+  if (hint) {
+    hint.hidden = true
+    hint.textContent = ''
+  }
+}
+
+function applyMissingState(figure: HTMLElement, reason?: ImageMissingReason): void {
+  figure.dataset.mdxImage = 'missing'
+  figure.className = 'mdx-image-placeholder'
+  const kind = figure.dataset.imageKind ?? 'relative'
+  const { badge: badgeText, hint: hintText } = describeMissingState(kind, reason)
+
+  let badge = figure.querySelector<HTMLElement>('.mdx-image-placeholder-badge')
+  let hint = figure.querySelector<HTMLElement>('.mdx-image-placeholder-hint')
+
+  if (!badge || !hint) {
+    // Rebuild placeholder structure if the figure had previously rendered an <img>
+    const alt = figure.dataset.imageAlt?.trim() || figure.dataset.imageTitle?.trim() || 'Image'
+    const src = figure.dataset.imageSrc ?? ''
+
+    const iconWrap = document.createElement('div')
+    iconWrap.className = 'mdx-image-placeholder-icon'
+    iconWrap.innerHTML =
+      '<svg class="mdx-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<rect x="2" y="2.75" width="12" height="10.5" rx="1.75"/>' +
+      '<circle cx="5.6" cy="6.2" r="1.1"/>' +
+      '<path d="m14 10.6-3.2-3.2a1 1 0 0 0-1.4 0L4.4 12.4"/>' +
+      '</svg>'
+
+    const body = document.createElement('div')
+    body.className = 'mdx-image-placeholder-body'
+
+    const top = document.createElement('div')
+    top.className = 'mdx-image-placeholder-top'
+
+    const altEl = document.createElement('span')
+    altEl.className = 'mdx-image-placeholder-alt'
+    altEl.textContent = alt
+
+    badge = document.createElement('span')
+    badge.className = 'mdx-image-placeholder-badge'
+    top.append(altEl, badge)
+
+    const srcEl = document.createElement('code')
+    srcEl.className = 'mdx-image-placeholder-src'
+    srcEl.textContent = src
+
+    hint = document.createElement('div')
+    hint.className = 'mdx-image-placeholder-hint'
+
+    body.append(top, srcEl, hint)
+    figure.replaceChildren(iconWrap, body)
+  }
+
+  badge.textContent = badgeText
+  hint.textContent = hintText
+  hint.hidden = !hintText
+}
+
+function applyLoadedImage(figure: HTMLElement, blobUrl: string): void {
+  const alt = figure.dataset.imageAlt ?? ''
+  const title = figure.dataset.imageTitle ?? ''
+
+  const img = document.createElement('img')
+  img.className = 'mdx-image'
+  img.src = blobUrl
+  img.alt = alt
+  img.decoding = 'async'
+  if (title) {
+    img.title = title
+  }
+
+  figure.className = 'mdx-figure mdx-figure-loaded'
+  figure.dataset.mdxImage = 'loaded'
+  figure.replaceChildren(img)
+
+  if (title) {
+    const caption = document.createElement('figcaption')
+    caption.className = 'mdx-figcaption'
+    caption.textContent = title
+    figure.append(caption)
+  }
+}
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) return
+  let nextIndex = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++
+      await worker(items[idx])
+    }
+  })
+  await Promise.all(workers)
+}
+
+export interface SvgThemeTokens {
+  color: string
+  background: string
+  primary: string
+  mutedForeground: string
+  border: string
+  card: string
+  fontSans: string
+}
+
+function sanitizeCssValue(value: string, fallback: string): string {
+  const cleaned = value.replace(/[<>};]/g, '').trim()
+  return cleaned || fallback
+}
+
+function readCurrentSvgThemeTokens(): SvgThemeTokens {
+  const docEl = typeof document !== 'undefined' ? document.documentElement : undefined
+  const isDark = Boolean(docEl?.classList?.contains('dark') || docEl?.dataset?.theme === 'dark')
+
+  const defaults: SvgThemeTokens = isDark
+    ? {
+        color: '#f0f0f0',
+        background: '#1e1e1e',
+        primary: '#4493f8',
+        mutedForeground: '#a1a1aa',
+        border: 'rgba(255, 255, 255, 0.16)',
+        card: '#171717',
+        fontSans: 'system-ui, -apple-system, sans-serif'
+      }
+    : {
+        color: '#0a0a0a',
+        background: '#ffffff',
+        primary: '#0969da',
+        mutedForeground: '#52525b',
+        border: '#d4d4d8',
+        card: '#f8fafc',
+        fontSans: 'system-ui, -apple-system, sans-serif'
+      }
+
+  if (!docEl || typeof getComputedStyle !== 'function') {
+    return defaults
+  }
+
+  const cs = getComputedStyle(docEl)
+  const pick = (prop: string, fallback: string): string =>
+    sanitizeCssValue(cs.getPropertyValue(prop), fallback)
+
+  return {
+    color: pick('--orca-foreground', defaults.color),
+    background: pick('--mdx-surface', defaults.background),
+    primary: pick('--mdx-blue', defaults.primary),
+    mutedForeground: pick('--orca-muted-foreground', defaults.mutedForeground),
+    border: pick('--mdx-border', defaults.border),
+    card: pick('--orca-card', defaults.card),
+    fontSans: pick('--mdx-font-sans', defaults.fontSans)
+  }
+}
+
+/**
+ * Enhances standalone SVG bytes rendered inside `<img src="blob:...">` so SVGs using
+ * `currentColor` or theme CSS custom properties (`var(--primary)`, `var(--border)`,
+ * `var(--muted-foreground)`, `var(--room-font)`, etc.) inherit Orca's active light/dark theme,
+ * and ensures SVGs with only `viewBox` have explicit intrinsic dimensions.
+ */
+export function prepareSvgBlobBytes(bytes: Uint8Array, tokens: SvgThemeTokens): Uint8Array {
+  let svgText: string
+  try {
+    svgText = new TextDecoder('utf-8').decode(bytes)
+  } catch {
+    return bytes
+  }
+
+  const needsTheme = /currentcolor|var\(\s*--/i.test(svgText)
+  const openTagMatch = /<svg\b[^>]*>/i.exec(svgText)
+  if (!openTagMatch) return bytes
+
+  const openTag = openTagMatch[0]
+  const hasWidth = /\bwidth\s*=/i.test(openTag)
+  const hasHeight = /\bheight\s*=/i.test(openTag)
+  const viewBoxMatch = /\bviewBox\s*=\s*["']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)\s*["']/i.exec(
+    openTag
+  )
+  const needsIntrinsicSize = !hasWidth && !hasHeight && Boolean(viewBoxMatch)
+
+  if (!needsTheme && !needsIntrinsicSize) {
+    return bytes
+  }
+
+  let updatedOpenTag = openTag
+  if (needsIntrinsicSize && viewBoxMatch) {
+    const vbWidth = viewBoxMatch[1]
+    const vbHeight = viewBoxMatch[2]
+    updatedOpenTag = openTag.replace(/>$/, ` width="${vbWidth}" height="${vbHeight}">`)
+  }
+
+  const styleBlock = needsTheme
+    ? `<style>:root,svg{color:${tokens.color};--foreground:${tokens.color};--background:${tokens.background};--primary:${tokens.primary};--muted-foreground:${tokens.mutedForeground};--border:${tokens.border};--card:${tokens.card};--accent:${tokens.primary};--room-font:${tokens.fontSans};}</style>`
+    : ''
+
+  const start = openTagMatch.index
+  const end = start + openTag.length
+  const patched = svgText.slice(0, start) + updatedOpenTag + styleBlock + svgText.slice(end)
+  return new TextEncoder().encode(patched)
+}
+
+export interface DocumentImageLoader {
+  hydrate(container: HTMLElement, sourceText: string, options?: { forceRelocate?: boolean }): Promise<void>
+  onSettingsChanged(): void
+  onThemeChanged(): void
+  dispose(): void
+  /** Exposed for inspection in tests. */
+  readonly lastLocation: LocateOutput | null
+}
+
+export function createDocumentImageLoader(options: ImageLoaderOptions = {}): DocumentImageLoader {
+  const bridge = options.bridge ?? createDefaultBridge()
+  const createUrl = options.createObjectURL ?? ((blob: Blob) => URL.createObjectURL(blob))
+  const revokeUrl = options.revokeObjectURL ?? ((url: string) => URL.revokeObjectURL(url))
+  const concurrency = Math.max(1, options.concurrency ?? MAX_CONCURRENT_IMAGES)
+
+  let generation = 0
+  let lastLocation: LocateOutput | null = null
+  let lastLocatedHash: string | null = null
+  const blobCache = new Map<string, CachedBlobEntry>()
+
+  const revokeUnusedBlobs = (activeSrcs: Set<string>): void => {
+    for (const [src, entry] of blobCache) {
+      if (!activeSrcs.has(src)) {
+        revokeUrl(entry.blobUrl)
+        blobCache.delete(src)
+      }
+    }
+  }
+
+  const hydrate = async (
+    container: HTMLElement,
+    sourceText: string,
+    opts?: { forceRelocate?: boolean }
+  ): Promise<void> => {
+    const currentGen = ++generation
+    const figures = Array.from(
+      container.querySelectorAll<HTMLElement>('figure[data-mdx-image][data-image-src]')
+    )
+
+    const groupedBySrc = new Map<string, HTMLElement[]>()
+    for (const fig of figures) {
+      const src = fig.dataset.imageSrc?.trim() ?? ''
+      if (!src) continue
+      const list = groupedBySrc.get(src)
+      if (list) list.push(fig)
+      else groupedBySrc.set(src, [fig])
+    }
+
+    const activeSrcs = new Set(groupedBySrc.keys())
+    if (activeSrcs.size === 0) {
+      revokeUnusedBlobs(activeSrcs)
+      return
+    }
+
+    if (!bridge) {
+      for (const figs of groupedBySrc.values()) {
+        for (const fig of figs) {
+          applyMissingState(fig, 'not-found')
+        }
+      }
+      return
+    }
+
+    // Immediately reuse cached blobs visually if available while marking uncached ones as loading
+    for (const [src, figs] of groupedBySrc) {
+      const cached = blobCache.get(src)
+      for (const fig of figs) {
+        if (cached) {
+          applyLoadedImage(fig, cached.blobUrl)
+        } else {
+          applyLoadingState(fig)
+        }
+      }
+    }
+
+    // Stage 1: Locate document via normalized content fingerprint (preserving lastLocation on unsaved edits)
+    const fp = computeDocumentFingerprint(sourceText)
+    if (opts?.forceRelocate || fp.hash !== lastLocatedHash) {
+      try {
+        const located = await bridge.locate({ fingerprint: fp })
+        if (currentGen !== generation) return
+        lastLocatedHash = fp.hash
+        if (located && Array.isArray(located.files) && located.files.length > 0) {
+          lastLocation = { files: located.files, root: located.root ?? null }
+        }
+      } catch {
+        if (currentGen !== generation) return
+        // Keep lastLocation as fallback; suffix-match works even without a location
+      }
+    }
+
+    const docFiles = lastLocation?.files ?? []
+    const root = lastLocation?.root ?? null
+    const localHintPaths = Array.from(activeSrcs).filter((s) => !/^https?:\/\//i.test(s))
+
+    // Stage 2: Fetch each unique image in chunks with concurrency limit
+    const uniqueSrcs = Array.from(groupedBySrc.keys())
+    await runWithConcurrency(uniqueSrcs, concurrency, async (src) => {
+      if (currentGen !== generation) return
+      const figs = groupedBySrc.get(src) ?? []
+      const existing = blobCache.get(src)
+
+      let outcome: FetchChunkedOutcome
+      try {
+        outcome = await fetchImageChunked(
+          bridge,
+          {
+            src,
+            docFiles,
+            root,
+            hintPaths: localHintPaths
+          },
+          existing?.etag
+        )
+      } catch {
+        outcome = { status: 'missing', reason: 'fetch-error' }
+      }
+
+      if (currentGen !== generation) return
+
+      if (outcome.status === 'unchanged' && existing) {
+        for (const fig of figs) {
+          if (fig.dataset.mdxImage !== 'loaded') {
+            applyLoadedImage(fig, existing.blobUrl)
+          }
+        }
+        return
+      }
+
+      if (outcome.status === 'loaded') {
+        const blobBytes =
+          outcome.mime === 'image/svg+xml'
+            ? prepareSvgBlobBytes(outcome.bytes, readCurrentSvgThemeTokens())
+            : outcome.bytes
+        const blob = new Blob([blobBytes], { type: outcome.mime })
+        const nextUrl = createUrl(blob)
+        if (existing && existing.blobUrl !== nextUrl) {
+          revokeUrl(existing.blobUrl)
+        }
+        blobCache.set(src, {
+          blobUrl: nextUrl,
+          etag: outcome.etag,
+          mime: outcome.mime,
+          size: outcome.size
+        })
+        for (const fig of figs) {
+          applyLoadedImage(fig, nextUrl)
+        }
+        return
+      }
+
+      // Missing / disabled / blocked: revoke stale cached blob if any
+      if (existing) {
+        revokeUrl(existing.blobUrl)
+        blobCache.delete(src)
+      }
+      for (const fig of figs) {
+        applyMissingState(fig, outcome.reason)
+      }
+    })
+
+    if (currentGen === generation) {
+      revokeUnusedBlobs(activeSrcs)
+    }
+  }
+
+  const onSettingsChanged = (): void => {
+    lastLocatedHash = null
+    for (const entry of blobCache.values()) {
+      revokeUrl(entry.blobUrl)
+    }
+    blobCache.clear()
+  }
+
+  const onThemeChanged = (): void => {
+    for (const [src, entry] of blobCache) {
+      if (entry.mime === 'image/svg+xml') {
+        revokeUrl(entry.blobUrl)
+        blobCache.delete(src)
+      }
+    }
+  }
+
+  const dispose = (): void => {
+    generation++
+    for (const entry of blobCache.values()) {
+      revokeUrl(entry.blobUrl)
+    }
+    blobCache.clear()
+  }
+
+  return {
+    hydrate,
+    onSettingsChanged,
+    onThemeChanged,
+    dispose,
+    get lastLocation() {
+      return lastLocation
+    }
+  }
+}

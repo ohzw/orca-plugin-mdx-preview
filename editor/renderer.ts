@@ -362,11 +362,19 @@ export function classifyImageUrl(rawUrl: string): ClassifiedImageUrl {
   if (!cleaned) {
     return { kind: 'unsafe', url: '' }
   }
-  if (/^data:image\/(png|jpe?g|gif|webp|avif);base64,[a-zA-Z0-9+/=\s]+$/i.test(cleaned)) {
+  if (
+    /^data:image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|apng|svg\+xml);base64,[a-zA-Z0-9+/=\s]+$/i.test(
+      cleaned
+    ) ||
+    /^data:image\/svg\+xml(?:;(?:charset=utf-8|utf8))?,[\s\S]+$/i.test(cleaned)
+  ) {
     return { kind: 'data-image', url: cleaned }
   }
   if (/^https?:\/\//i.test(cleaned)) {
     return { kind: 'external', url: cleaned }
+  }
+  if (/^file:\/\/(?:localhost)?\//i.test(cleaned) || /^[a-zA-Z]:[\\/]/.test(cleaned)) {
+    return { kind: 'relative', url: cleaned }
   }
   const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(cleaned)
   if (schemeMatch) {
@@ -651,15 +659,19 @@ function renderImagePlaceholder(url: string, alt: string, title?: string | null)
 
   const badgeLabel =
     classified.kind === 'external'
-      ? 'External image (offline sandbox)'
+      ? 'External image'
       : classified.kind === 'unsafe'
         ? 'Blocked image URL'
         : 'Relative asset'
   const displayAlt = alt.trim() || title?.trim() || 'Image'
-  const srcLine = classified.kind === 'unsafe' ? 'URL blocked for security' : url
+  const srcLine = classified.kind === 'unsafe' ? 'URL blocked for security' : classified.url
+  const pendingAttrs =
+    classified.kind === 'relative' || classified.kind === 'external'
+      ? ` data-mdx-image="pending" data-image-src="${escapeHtml(classified.url)}" data-image-alt="${escapeHtml(alt)}" data-image-title="${escapeHtml(title ?? '')}"`
+      : ''
 
   return (
-    `<figure class="mdx-image-placeholder" data-image-kind="${classified.kind}">` +
+    `<figure class="mdx-image-placeholder" data-image-kind="${classified.kind}"${pendingAttrs}>` +
     `<div class="mdx-image-placeholder-icon">${renderSvgIcon('image')}</div>` +
     `<div class="mdx-image-placeholder-body">` +
     `<div class="mdx-image-placeholder-top">` +
@@ -667,6 +679,7 @@ function renderImagePlaceholder(url: string, alt: string, title?: string | null)
     `<span class="mdx-image-placeholder-badge">${escapeHtml(badgeLabel)}</span>` +
     `</div>` +
     `<code class="mdx-image-placeholder-src">${escapeHtml(srcLine)}</code>` +
+    `<div class="mdx-image-placeholder-hint" hidden></div>` +
     `</div>` +
     `</figure>`
   )

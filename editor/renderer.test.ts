@@ -296,7 +296,7 @@ describe('XSS sanitization, URL classification, and image placeholders', () => {
     assert.match(html, /data-external-url="https:\/\/orca\.stably\.ai"/)
   })
 
-  test('classifies URLs and images accurately and renders placeholders for non-data images', () => {
+  test('classifies URLs and images accurately and renders data images and pending placeholders', () => {
     assert.equal(classifyUrl('https://example.com').kind, 'external')
     assert.equal(classifyUrl('#intro').kind, 'anchor')
     assert.equal(classifyUrl('./guide.md').kind, 'relative')
@@ -304,16 +304,35 @@ describe('XSS sanitization, URL classification, and image placeholders', () => {
     assert.equal(classifyUrl('vbscript:msgbox(1)').kind, 'unsafe')
 
     assert.equal(classifyImageUrl('./hero.png').kind, 'relative')
+    assert.equal(classifyImageUrl('..\\img.png').kind, 'relative')
+    assert.equal(classifyImageUrl('C:\\Users\\alice\\Documents\\図解\\a.svg').kind, 'relative')
+    assert.equal(classifyImageUrl('file:///Users/demo/hero.png').kind, 'relative')
+    assert.equal(classifyImageUrl('file://evil.example/hero.png').kind, 'unsafe')
     assert.equal(classifyImageUrl('https://cdn.example.com/a.png').kind, 'external')
-    assert.equal(classifyImageUrl('data:image/svg+xml;base64,PHN2Zz4=').kind, 'unsafe')
+    assert.equal(classifyImageUrl('data:image/svg+xml;base64,PHN2Zz4=').kind, 'data-image')
+    assert.equal(
+      classifyImageUrl('data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3C%2Fsvg%3E').kind,
+      'data-image'
+    )
     assert.equal(classifyImageUrl('data:image/png;base64,iVBORw0KGgo=').kind, 'data-image')
+    assert.equal(classifyImageUrl('data:text/html;base64,PHNjcmlwdD4=').kind, 'unsafe')
+    assert.equal(classifyImageUrl('javascript:alert(1)').kind, 'unsafe')
 
     const { html } = renderMdx(
-      '![Architecture](./diagram.png)\n\n![Inline](data:image/png;base64,iVBORw0KGgo=)'
+      [
+        '![Architecture](./diagram.png)',
+        '',
+        '![Inline PNG](data:image/png;base64,iVBORw0KGgo=)',
+        '',
+        '![Inline SVG](data:image/svg+xml;base64,PHN2Zz4=)'
+      ].join('\n')
     )
     assert.match(html, /data-image-kind="relative"/)
+    assert.match(html, /data-mdx-image="pending"/)
+    assert.match(html, /data-image-src="\.\/diagram\.png"/)
     assert.match(html, /\.\/diagram\.png/)
     assert.match(html, /<img class="mdx-image" src="data:image\/png;base64,iVBORw0KGgo="/)
+    assert.match(html, /<img class="mdx-image" src="data:image\/svg\+xml;base64,PHN2Zz4="/)
   })
 })
 

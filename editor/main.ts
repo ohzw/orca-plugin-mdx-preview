@@ -1,3 +1,5 @@
+import '../shared/protocol'
+import { createDocumentImageLoader } from './images'
 import { escapeHtml, renderMdx } from './renderer'
 import { MDX_PREVIEW_STYLES } from './styles'
 import { startPreview } from './sync'
@@ -246,8 +248,10 @@ async function boot(): Promise<void> {
 
   const initialDark = document.documentElement.classList.contains('dark')
   applyTheme(initialDark ? 'dark' : 'light')
+  let onThemeSwitch: (() => void) | null = null
   orca.on('theme', ({ colorScheme }) => {
     applyTheme(colorScheme)
+    onThemeSwitch?.()
   })
 
   const app = document.createElement('div')
@@ -630,7 +634,18 @@ async function boot(): Promise<void> {
     nextBtn.focus()
   })
 
+  const imageLoader = createDocumentImageLoader()
+  let latestSource = ''
+
+  onThemeSwitch = () => {
+    imageLoader.onThemeChanged()
+    if (latestSource) {
+      renderSource(latestSource, true)
+    }
+  }
+
   const renderSource = (source: string, preserveScroll: boolean): void => {
+    latestSource = source
     const prevScrollTop = preserveScroll ? layout.scrollTop : 0
     const { html, doc } = renderMdx(source)
 
@@ -658,7 +673,22 @@ async function boot(): Promise<void> {
     if (preserveScroll) {
       layout.scrollTop = prevScrollTop
     }
+
+    void imageLoader.hydrate(article, source)
   }
+
+  if (orca.plugin && typeof orca.plugin.on === 'function') {
+    orca.plugin.on('mdx.settingsChanged', () => {
+      imageLoader.onSettingsChanged()
+      if (latestSource) {
+        renderSource(latestSource, true)
+      }
+    })
+  }
+
+  window.addEventListener('beforeunload', () => {
+    imageLoader.dispose()
+  })
 
   void initTypography()
 

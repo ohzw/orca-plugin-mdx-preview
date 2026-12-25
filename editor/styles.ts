@@ -2006,6 +2006,38 @@ html[data-theme="dark"] .mdx-callout {
   text-overflow: ellipsis;
 }
 
+.mdx-image-placeholder-hint {
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--orca-muted-foreground);
+}
+
+.mdx-image-placeholder-hint[hidden] {
+  display: none;
+}
+
+.mdx-image-placeholder.is-loading {
+  border-style: solid;
+  border-color: var(--mdx-border-subtle);
+  animation: mdx-image-pulse 1.5s ease-in-out infinite;
+}
+
+.mdx-figure-loaded .mdx-image {
+  opacity: 1;
+}
+
+@keyframes mdx-image-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.62; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mdx-image-placeholder.is-loading {
+    animation: none;
+  }
+}
+
 /* Footnotes */
 .mdx-fn-ref a {
   display: inline-block;

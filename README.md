@@ -2,13 +2,13 @@
 
 # MDX Preview for Orca
 
-**An AST-based, zero-`eval`, read-only `.mdx` previewer built for [Orca](https://github.com/stablyai/orca)'s sandboxed custom editor.**
+**An AST-based, zero-`eval`, read-only `.mdx` previewer built for [Orca](https://github.com/stablyai/orca) with automatic local & remote image rendering via a `trusted-worker`.**
 
 <p>
   <img src="https://img.shields.io/badge/Orca-%3E%3D1.4.257-111827?style=flat-square" alt="Orca >= 1.4.257" />
-  <img src="https://img.shields.io/badge/Execution-sandboxed--ui-2563eb?style=flat-square" alt="Execution: sandboxed-ui" />
+  <img src="https://img.shields.io/badge/Execution-trusted--worker-2563eb?style=flat-square" alt="Execution: trusted-worker" />
   <img src="https://img.shields.io/badge/Zero_eval-AST_Only-16a34a?style=flat-square" alt="Zero eval: AST Only" />
-  <img src="https://img.shields.io/badge/Capabilities-none_(%5B%5D)-0f766e?style=flat-square" alt="Capabilities: none" />
+  <img src="https://img.shields.io/badge/Capabilities-workspace%3Aread%20%7C%20settings%3Aown%20%7C%20storage%3Aown-0f766e?style=flat-square" alt="Capabilities: workspace:read, settings:own, storage:own" />
   <img src="https://img.shields.io/badge/Mode-Read--Only-64748b?style=flat-square" alt="Mode: Read-Only" />
 </p>
 
@@ -25,7 +25,7 @@
 ## Highlights
 
 - **Orca-Native Look & Typography**: Matches Orca's native Markdown preview surfaces, spacing, and Light/Dark themes via `--orca-*` CSS variables, and tracks Orca's editor font settings (`editor.readTypography` / `editor.typography.changed`) while keeping prose in proportional sans-serif and code in monospace.
-- **Zero `eval`, Zero Network, Zero Extra Capabilities**: Parses MDX, GFM, YAML frontmatter, and syntax highlighting 100% locally via a bundled ESM engine (`unified`, `remark-parse`, `remark-mdx`, `remark-gfm`, `remark-frontmatter`, `yaml`, `lowlight`). Runs in an isolated `sandboxed-ui` frame with `capabilities: []` and never executes untrusted JavaScript or fetches remote resources.
+- **Zero `eval` AST Rendering + Automatic Cross-Platform Local & Remote Images**: Parses MDX, GFM, YAML frontmatter, and syntax highlighting 100% locally inside an isolated custom editor frame. A cross-platform `trusted-worker` (`workspace:read`, `settings:own`, `storage:own` — pure Node.js, zero OS-specific commands) automatically locates `.mdx` documents inside or outside registered Orca projects via multi-stage content-fingerprint resolution + persistent MRU directory history, resolves relative/Windows/POSIX/Japanese NFC-NFD/`file://` local images (with suffix-match fallback for unsaved/attachment copies), streams >1 MiB images in 384 KiB chunks into `blob:` URLs with theme-aware SVG rendering (`currentColor` and theme CSS variables synced with Orca Light/Dark modes), and optionally fetches `http(s)` images with strict SSRF protection.
 - **Read-Only Live Sync**: Registers as the default previewer for `.mdx` files (keeping Orca's **Source** view one click away in the tab header) and streams external edits via `orca.document.session()` without ever writing back to disk or resetting scroll position.
 - **Documentation-Ready Components & Safe Fallback**: Renders YAML frontmatter cards, collapsible `import`/`export` bars, built-in docs components (`<Callout>`, `<Tabs>`, `<Steps>`, `<Cards>`, `<Details>`, `<Badge>`, `<Kbd>`), sanitized inline `<svg>` diagrams, static `frontmatter.*` expressions, and structured cards for unknown JSX — plus graceful Markdown fallback with line/column diagnostics when a file has syntax errors mid-edit.
 
@@ -68,7 +68,7 @@ Adjust reading layout directly from the topbar **View** button without re-parsin
 
 ### Built-in Documentation Components, Inline SVG & Custom JSX
 
-Interactive documentation primitives, sanitized inline `<svg>` diagrams, offline-safe image placeholders, and structured preview cards for custom JSX components all render seamlessly alongside GFM Markdown.
+Interactive documentation primitives, sanitized inline `<svg>` diagrams, automatic local and remote image rendering (with graceful fallback cards when missing or disabled), and structured preview cards for custom JSX components all render seamlessly alongside GFM Markdown.
 
 <p align="center">
   <img src="./docs/assets/components-svg-dark.png" alt="Component Showcase featuring interactive Tabs, Steps, Cards, expanded Details, inline SVG diagram, image placeholders, and CustomChart card" width="92%" />
@@ -105,21 +105,30 @@ Mid-edit syntax errors or unclosed JSX tags never leave a blank preview. The par
 orca plugin install https://github.com/ohzw/orca-plugin-mdx-preview --json
 ```
 
-Re-run the command with the `--approve <fingerprint>` flag printed by Orca to approve `sandboxed-ui` execution. This plugin requests no extra capabilities (`capabilities: []`).
+Re-run the command with the `--approve <fingerprint>` flag printed by Orca to approve `trusted-worker` execution (`workspace:read`, `settings:own`, and `storage:own`).
 
 ### Load locally from a cloned repository
 
 ```sh
 git clone https://github.com/ohzw/orca-plugin-mdx-preview.git
 cd orca-plugin-mdx-preview
-orca plugin dev load . --json
+orca plugin dev load . --approve --json
 ```
 
 Once loaded, opening any `.mdx` file in Orca opens **MDX Preview** automatically. Use the tab header to switch to **Source** whenever you want to edit the file directly.
 
 ---
 
-## Architecture & Security
+### Plugin Settings
+
+Configure these in Orca **Settings → Plugins → MDX Preview**:
+
+| Setting | Key | Default | Description |
+| :--- | :--- | :--- | :--- |
+| **Extra folders (Optional)** | `extraFolders` | `""` | Usually not needed — open `.mdx` files and their relative images resolve automatically across workspaces and external folders. Only set this if you want specific external folders permanently indexed for unsaved/attachment copies (newline or comma-separated; supports `~/`). |
+| **Load remote images** | `loadRemoteImages` | `true` | Toggle fetching `http://` and `https://` images through the SSRF-protected plugin worker. |
+
+### Architecture & Security
 
 ```mermaid
 flowchart LR
@@ -129,7 +138,9 @@ flowchart LR
   C -.->|"Syntax error fallback"| E["GFM AST + Line/Col Diagnostic"]
   D --> F["Sanitizer & Renderer (editor/renderer.ts)"]
   E --> F
-  F -->|"Allowlisted HTML, SVG & lowlight highlighting"| G["Isolated Frame (sandboxed-ui)"]
+  F -->|"Allowlisted HTML, SVG & lowlight highlighting"| G["Isolated Frame (editor/main.ts)"]
+  G <-->|"mdx.locate & chunked mdx.image (384 KiB)"| W["Trusted Worker (worker/index.ts)"]
+  W -->|"workspace:read + settings:own + storage:own"| FS["Allowed Local Roots & SSRF-Guarded HTTP(S)"]
   H["View Settings & Typography"] -->|"CSS vars & data-mdx-* attributes"| G
 ```
 
@@ -137,11 +148,13 @@ flowchart LR
 
 | Layer | Guarantee |
 | :--- | :--- |
-| **Execution Boundary** | `execution: "sandboxed-ui"`, `frame: "isolated"`, `capabilities: []` — no filesystem write APIs, no terminal access, no privileged host calls. |
-| **No Code Execution** | Zero `eval()`, zero `new Function()`, zero dynamic JSX runtime. ESM `import` / `export` statements and arbitrary `{...}` expressions are displayed statically without execution. |
+| **Execution Boundary** | Custom editor UI renders in `frame: "isolated"`; cross-platform Node worker (`execution: "trusted-worker"`) requests only `workspace:read`, `settings:own`, and `storage:own` — zero OS-specific shell commands, no filesystem writes outside plugin storage, and no terminal access. |
+| **Strict Path Containment** | Local image reads resolve symlinks with `fs.realpath`, enforce strict containment within registered workspaces/projects, user `extraFolders`, or bounded document-scoped roots (max 3 parent levels, never climbing into home/temp/filesystem root), allow image extensions only, and block sensitive directories (`.git`, `.ssh`, `.aws`, `.gnupg`, `.kube`, `.orca`, etc.). |
+| **SSRF-Protected Remote Images** | Remote `http(s)` fetches reject embedded credentials, non-http(s) schemes, localhost/private/link-local/multicast/reserved IPv4 & IPv6 literals and DNS results (pinned socket IP to prevent DNS rebinding) on both initial requests and every redirect (max 5), with 15s timeout and 24 MiB cap. |
+| **No Code Execution** | Zero `eval()`, zero `new Function()`, zero dynamic JSX runtime. External SVGs and `data:image/svg+xml` render exclusively inside `<img src="blob:...">` / `<img src="data:...">` so embedded scripts never execute. |
 | **Static `frontmatter.*` Guard** | Resolves plain property paths from parsed YAML frontmatter only; blocks prototype chain keys (`__proto__`, `constructor`, `prototype`, etc.). |
 | **HTML & SVG Sanitization** | Drops `<script>`, `<iframe>`, `<object>`, `<embed>`, `<style>`, `<form>`, `<foreignObject>`, SMIL animation elements, and all `on*` event attributes. |
-| **Safe Links & Offline Assets** | Blocks `javascript:`, `vbscript:`, `file:`, and unsafe `data:` URLs. Opens `http(s)` / `mailto:` links via `orca.shell.openExternal` on click, scrolls `#anchor` links in-page, and renders non-`data:image/*` images as clean placeholders with zero outbound fetches. |
+| **Safe Links** | Blocks `javascript:`, `vbscript:`, and unsafe `data:` links. Opens `http(s)` / `mailto:` links via `orca.shell.openExternal` on click and scrolls `#anchor` links in-page. |
 | **Strict Read-Only Sync** | `startPreview()` subscribes to `session.onReplace()` and never invokes `change()` or `applyEdit()`. |
 
 ---
@@ -157,18 +170,18 @@ orca plugin validate . --json
 # Run static checks against the custom editor bundle
 orca plugin check . --json
 
-# Run unit tests (renderer, sync, typography, view-settings)
+# Run unit tests (editor & worker suites)
 orca plugin test . --json
 
 # Load or reload the plugin in a running Orca instance
-orca plugin dev load . --json
+orca plugin dev load . --approve --json
 orca plugin dev reload . --json
 ```
 
 | Command | Purpose |
 | :--- | :--- |
 | `orca plugin validate . --json` | Validates `orca-plugin.json`, execution mode, and declared contributions |
-| `orca plugin check . --json` | Statically checks `editor/main.ts` and all imported modules for issues or warnings |
-| `orca plugin test . --json` | Executes unit tests (`renderer.test.ts`, `sync.test.ts`, `typography.test.ts`, `view-settings.test.ts`) |
-| `orca plugin dev load . --json` | Registers the local folder as a development plugin in Orca |
+| `orca plugin check . --json` | Statically checks `editor/main.ts`, `worker/index.ts`, and all imported modules for issues or warnings |
+| `orca plugin test . --json` | Executes unit tests (`editor/*.test.ts` and `worker/worker.test.ts`) |
+| `orca plugin dev load . --approve --json` | Registers and approves the local folder as a development plugin in Orca |
 | `orca plugin dev reload . --json` | Reloads development plugin changes immediately |
