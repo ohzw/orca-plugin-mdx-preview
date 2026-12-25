@@ -24,7 +24,7 @@ Welcome to **MDX Preview** — a read-only, zero-`eval` previewer built for Orca
 You can also read the [MDX Specification](https://mdxjs.com/docs/), reference YAML frontmatter statically like **{frontmatter.title}** (<Badge variant="info">{frontmatter.status}</Badge>), or inspect unevaluated inline expressions such as {releaseChannel} and {2026 - 2020} without executing arbitrary code.[^1]
 
 <Callout type="tip" title="Zero-eval Sandbox">
-  All MDX, GFM, YAML frontmatter, and JSX tags are parsed into a static AST (`unified` + `remark-mdx`). Neither `eval()` nor external network fetches ever run.
+  All MDX, GFM, YAML frontmatter, and JSX tags are parsed into a static AST (`unified` + `remark-mdx`). No `eval()`, and no code from the document ever runs.
 </Callout>
 
 <Warning title="Read-Only Preview">
