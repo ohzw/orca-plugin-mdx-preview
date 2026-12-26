@@ -1,78 +1,103 @@
-/** Shortest rest between renders: about one display frame. */
-const MIN_REST_MS = 16
-/** Longest rest between renders, so the preview keeps moving during a long stream of updates. */
+import type { PreviewSession } from './sync'
+
+/** Longest rest between two renders, so the preview keeps moving during a long stream of updates. */
 const MAX_REST_MS = 1000
 
 export interface LiveUpdatesClock {
   now(): number
-  setTimeout(callback: () => void, ms: number): number
-  clearTimeout(id: number): void
-}
-
-export interface LiveUpdates {
-  push(text: string): void
-  /** Drops the text that is still waiting to be rendered. */
-  dispose(): void
+  setTimeout(callback: () => void, ms: number): void
+  /** Runs `callback` once every message that has already reached the page is handled. */
+  afterQueuedMessages(callback: () => void): void
+  /** False when nobody sees the page: input needs no time there, and the browser holds timers back. */
+  isVisible(): boolean
 }
 
 const windowClock: LiveUpdatesClock = {
   now: () => performance.now(),
   setTimeout: (callback, ms) => window.setTimeout(callback, ms),
-  clearTimeout: (id) => window.clearTimeout(id)
+  afterQueuedMessages(callback) {
+    const { port1, port2 } = new MessageChannel()
+    // Two hops: a message from another process is queued twice before its handler runs
+    let hops = 2
+    port1.onmessage = () => {
+      if (--hops > 0) {
+        port2.postMessage(null)
+        return
+      }
+      port1.close()
+      callback()
+    }
+    port2.postMessage(null)
+  },
+  isVisible: () => !document.hidden && window.innerWidth > 0
+}
+
+export interface LiveUpdatesOptions {
+  render(text: string): void
+  /** Newer text waits for its turn, so unfinished work for the shown text is wasted. */
+  onWaiting(): void
 }
 
 /**
- * Renders external updates, keeping only the newest text while the page rests after a render.
- * The rest is as long as that render took, which leaves about half of the time for input. A short
- * fixed rest would run out while a slow page still paints, and queued updates would not merge.
- * Uses timers because `requestAnimationFrame` does not run in hidden frames.
+ * Renders the external updates of a session. An update to an idle page renders at once. Updates
+ * that queue up during a render merge into the newest one, which renders next.
+ *
+ * Merged updates save renders. Part of that time is left free for input, but the newest text
+ * never starts later than it would if every update were rendered in turn.
  */
-export function createLiveUpdates(
-  initialText: string,
-  render: (text: string) => void,
+export function followLiveUpdates(
+  session: Pick<PreviewSession, 'value' | 'onReplace'>,
+  options: LiveUpdatesOptions,
   clock: LiveUpdatesClock = windowClock
-): LiveUpdates {
-  let shown: string | null = initialText
+): void {
+  let shown: string | null = session.value
   let pending: string | null = null
-  let timer: number | null = null
-  let restUntil = 0
-
-  const dropPending = (): void => {
-    if (timer !== null) clock.clearTimeout(timer)
-    timer = null
-    pending = null
-  }
+  let busy = false
+  let renderMs = 0
+  /** When the newest text would be done if every update were rendered in turn. */
+  let inTurnDoneAt = 0
 
   const show = (text: string): void => {
-    dropPending()
+    const waited = pending !== null
+    pending = null
+    busy = true
     // Unknown until the render succeeds, so the same text is tried again after a throw
     shown = null
     const startedAt = clock.now()
     try {
-      render(text)
+      options.render(text)
       shown = text
     } finally {
       const endedAt = clock.now()
-      restUntil = endedAt + Math.min(MAX_REST_MS, Math.max(MIN_REST_MS, endedAt - startedAt))
+      renderMs = endedAt - startedAt
+      if (!waited) inTurnDoneAt = endedAt
+      clock.afterQueuedMessages(settle)
     }
   }
 
-  return {
-    push(text) {
-      if (text === shown) {
-        dropPending()
-        return
-      }
-      const restMs = restUntil - clock.now()
-      if (restMs <= 0) {
-        show(text)
-        return
-      }
-      pending = text
-      timer ??= clock.setTimeout(() => {
-        if (pending !== null) show(pending)
-      }, restMs)
-    },
-    dispose: dropPending
+  const showPending = (): void => {
+    if (pending === null) busy = false
+    else show(pending)
   }
+
+  const settle = (): void => {
+    const spareMs = inTurnDoneAt - renderMs - clock.now()
+    const restMs = Math.min(spareMs, renderMs, MAX_REST_MS)
+    if (pending !== null && restMs > 0 && clock.isVisible()) {
+      clock.setTimeout(showPending, restMs)
+    } else {
+      showPending()
+    }
+  }
+
+  session.onReplace((text) => {
+    if (pending === null && text === shown) return
+    inTurnDoneAt = Math.max(inTurnDoneAt, clock.now()) + renderMs
+    if (!busy) {
+      show(text)
+      return
+    }
+    if (pending === null) options.onWaiting()
+    pending = text
+  })
 }

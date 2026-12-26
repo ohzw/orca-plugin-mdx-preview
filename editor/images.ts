@@ -495,6 +495,8 @@ export function prepareSvgBlobBytes(bytes: Uint8Array, tokens: SvgThemeTokens): 
 
 export interface DocumentImageLoader {
   hydrate(container: HTMLElement, sourceText: string, options?: { forceRelocate?: boolean }): Promise<void>
+  /** Stops asking the worker for the current article's images; the next `hydrate` starts over. */
+  cancel(): void
   onSettingsChanged(): void
   onThemeChanged(): void
   dispose(): void
@@ -686,6 +688,9 @@ export function createDocumentImageLoader(options: ImageLoaderOptions = {}): Doc
 
   return {
     hydrate,
+    cancel() {
+      generation++
+    },
     onSettingsChanged,
     onThemeChanged,
     dispose,
