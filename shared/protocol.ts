@@ -17,13 +17,20 @@ export type DocumentFingerprint = {
   lines: number
 }
 
-export type LocateInput = {
-  fingerprint: DocumentFingerprint
-}
-
-export type LocateOutput = {
+export type DocumentLocation = {
   files: string[]
   root: string | null
+}
+
+export type LocateInput = {
+  fingerprint: DocumentFingerprint
+  /** Location from an earlier answer. When set, the worker checks it and never scans directories. */
+  known?: DocumentLocation
+}
+
+export type LocateOutput = DocumentLocation & {
+  /** The `known` file is still there, but its text on disk differs from the fingerprint. */
+  knownExists?: boolean
 }
 
 export type ImageMissingReason =

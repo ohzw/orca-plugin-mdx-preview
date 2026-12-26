@@ -2,6 +2,8 @@ import '../shared/protocol'
 import { computeDocumentFingerprint } from '../shared/fingerprint'
 import {
   MAX_IMAGE_BYTES,
+  type DocumentFingerprint,
+  type DocumentLocation,
   type ImageMissingReason,
   type ImageRequestInput,
   type ImageRequestOutput,
@@ -10,6 +12,12 @@ import {
 } from '../shared/protocol'
 
 const MAX_CONCURRENT_IMAGES = 4
+/** Updates closer together than this, with text that is not on disk, share one search at the end. */
+const SEARCH_SETTLE_MS = 1_500
+/** Upper limit for that wait when updates never pause. */
+const SEARCH_MAX_WAIT_MS = 3_000
+/** How long a full search without an answer holds back the next one. */
+const SEARCH_HOLD_MS = 3_000
 
 export interface CachedBlobEntry {
   blobUrl: string
@@ -30,6 +38,9 @@ export interface ImageLoaderOptions {
   createObjectURL?: (blob: Blob) => string
   revokeObjectURL?: (url: string) => void
   concurrency?: number
+  searchSettleMs?: number
+  searchMaxWaitMs?: number
+  searchHoldMs?: number
 }
 
 /** Decodes a sequence of base64 chunks into a single Uint8Array. */
@@ -539,7 +550,7 @@ export interface DocumentImageLoader {
   onThemeChanged(container: HTMLElement): void
   dispose(): void
   /** Exposed for inspection in tests. */
-  readonly lastLocation: LocateOutput | null
+  readonly lastLocation: DocumentLocation | null
 }
 
 export function createDocumentImageLoader(options: ImageLoaderOptions = {}): DocumentImageLoader {
@@ -549,9 +560,23 @@ export function createDocumentImageLoader(options: ImageLoaderOptions = {}): Doc
   const revokeUrl = options.revokeObjectURL ?? ((url: string) => URL.revokeObjectURL(url))
   const concurrency = Math.max(1, options.concurrency ?? MAX_CONCURRENT_IMAGES)
 
+  const searchSettleMs = options.searchSettleMs ?? SEARCH_SETTLE_MS
+  const searchMaxWaitMs = options.searchMaxWaitMs ?? SEARCH_MAX_WAIT_MS
+  const searchHoldMs = options.searchHoldMs ?? SEARCH_HOLD_MS
+
   let generation = 0
-  let lastLocation: LocateOutput | null = null
+  let lastLocation: DocumentLocation | null = null
+  /** Null when the next update must search in full: at first, and after a settings change. */
   let lastLocatedHash: string | null = null
+  /** When an update last had text that is not on disk; null once a later text was found. */
+  let missedAt: number | null = null
+  /** Changes whenever a search that is still running has become outdated. */
+  let locationVersion = 0
+  /** Settles, without rejecting, when the running full search ends or has taken `searchHoldMs`. */
+  let runningSearch: Promise<void> | null = null
+  let settleTimer: ReturnType<typeof setTimeout> | undefined
+  let settleDeadline: number | null = null
+  let latest: { container: HTMLElement; sourceText: string } | null = null
   const blobCache = new Map<string, CachedBlobEntry>()
   const failedSrcs = new Set<string>()
 
@@ -564,12 +589,114 @@ export function createDocumentImageLoader(options: ImageLoaderOptions = {}): Doc
     }
   }
 
+  const cancelSettledSearch = (): void => {
+    clearTimeout(settleTimer)
+    settleDeadline = null
+  }
+
+  const acceptLocation = (located: LocateOutput | null | undefined): boolean => {
+    if (!located || !Array.isArray(located.files) || located.files.length === 0) return false
+    lastLocation = { files: located.files, root: located.root ?? null }
+    locationVersion++
+    missedAt = null
+    return true
+  }
+
+  const startSearch = (
+    activeBridge: ImageWorkerBridge,
+    fingerprint: DocumentFingerprint,
+    startsBurst: boolean
+  ): Promise<void> => {
+    const version = locationVersion
+    const search = activeBridge.locate({ fingerprint }).then((located) => {
+      if (version !== locationVersion) return
+      lastLocatedHash = fingerprint.hash
+      if (!acceptLocation(located) && startsBurst) missedAt = performance.now()
+    })
+    const held: Promise<void> = new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, searchHoldMs)
+      const release = (): void => {
+        clearTimeout(timer)
+        resolve()
+      }
+      search.then(release, release)
+    }).then(() => {
+      if (runningSearch === held) runningSearch = null
+    })
+    runningSearch = held
+    return search
+  }
+
+  /**
+   * Updates `lastLocation` for this text, checking the last location first. A full search walks the
+   * disk, so only one runs at a time, and a caller that became stale while waiting starts none.
+   * Returns true when the full search was left for later because the last file still exists.
+   *
+   * The last file may be the wrong one of two that held the same text, so text that differs from it
+   * is searched for at once. Only updates that closely follow such a search without a result wait.
+   */
+  const locate = async (
+    activeBridge: ImageWorkerBridge,
+    fingerprint: DocumentFingerprint,
+    canDefer: boolean,
+    isStale: () => boolean
+  ): Promise<boolean> => {
+    while (true) {
+      if (lastLocation && lastLocatedHash !== null) {
+        const checked = await activeBridge.locate({ fingerprint, known: lastLocation })
+        if (isStale() || acceptLocation(checked)) return false
+        if (
+          canDefer &&
+          checked?.knownExists &&
+          missedAt !== null &&
+          performance.now() - missedAt < searchSettleMs
+        ) {
+          missedAt = performance.now()
+          return true
+        }
+      }
+      if (!runningSearch) {
+        await startSearch(activeBridge, fingerprint, canDefer)
+        return false
+      }
+      await runningSearch
+      if (isStale()) return false
+    }
+  }
+
+  /**
+   * The text is probably an unsaved edit of the last file, so images keep using its location.
+   * It can also be a document stored elsewhere, so a full search follows once updates settle.
+   */
+  const scheduleSettledSearch = (
+    activeBridge: ImageWorkerBridge,
+    fingerprint: DocumentFingerprint
+  ): void => {
+    const now = performance.now()
+    settleDeadline ??= now + searchMaxWaitMs
+    clearTimeout(settleTimer)
+    settleTimer = setTimeout(async () => {
+      settleDeadline = null
+      const version = locationVersion
+      const before = JSON.stringify(lastLocation)
+      try {
+        await locate(activeBridge, fingerprint, false, () => version !== locationVersion)
+      } catch {
+        return
+      }
+      if (latest && JSON.stringify(lastLocation) !== before) {
+        await hydrate(latest.container, latest.sourceText)
+      }
+    }, Math.max(0, Math.min(searchSettleMs, settleDeadline - now)))
+  }
+
   const hydrate = async (
     container: HTMLElement,
     sourceText: string,
     opts?: { forceRelocate?: boolean }
   ): Promise<void> => {
     const currentGen = ++generation
+    latest = { container, sourceText }
     const figures = Array.from(
       container.querySelectorAll<HTMLElement>('figure[data-mdx-image][data-image-src]')
     )
@@ -612,14 +739,14 @@ export function createDocumentImageLoader(options: ImageLoaderOptions = {}): Doc
 
     // Stage 1: Locate document via normalized content fingerprint (preserving lastLocation on unsaved edits)
     const fp = computeDocumentFingerprint(sourceText)
-    if (opts?.forceRelocate || fp.hash !== lastLocatedHash) {
+    if (opts?.forceRelocate) lastLocatedHash = null
+    if (fp.hash !== lastLocatedHash) {
       try {
-        const located = await bridge.locate({ fingerprint: fp })
+        const deferred = await locate(bridge, fp, true, () => currentGen !== generation)
         if (currentGen !== generation) return
         lastLocatedHash = fp.hash
-        if (located && Array.isArray(located.files) && located.files.length > 0) {
-          lastLocation = { files: located.files, root: located.root ?? null }
-        }
+        if (deferred) scheduleSettledSearch(bridge, fp)
+        else cancelSettledSearch()
       } catch {
         if (currentGen !== generation) return
         // Keep lastLocation as fallback; suffix-match works even without a location
@@ -711,6 +838,8 @@ export function createDocumentImageLoader(options: ImageLoaderOptions = {}): Doc
 
   // Blobs stay until the next hydrate gets an answer, so visible images do not flash.
   const onSettingsChanged = (): void => {
+    locationVersion++
+    cancelSettledSearch()
     lastLocatedHash = null
   }
 
@@ -738,6 +867,9 @@ export function createDocumentImageLoader(options: ImageLoaderOptions = {}): Doc
 
   const dispose = (): void => {
     generation++
+    locationVersion++
+    cancelSettledSearch()
+    latest = null
     for (const entry of blobCache.values()) {
       revokeUrl(entry.blobUrl)
     }
