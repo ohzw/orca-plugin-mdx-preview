@@ -3,7 +3,7 @@
   "id": "mdx-preview",
   "publisher": "ohzw",
   "name": "MDX Preview",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "AST-based read-only previewer for .mdx documents with YAML frontmatter, GFM, syntax highlighting, interactive documentation components, and automatic local/remote image rendering via a trusted worker.",
   "author": {
     "name": "ohzw",
