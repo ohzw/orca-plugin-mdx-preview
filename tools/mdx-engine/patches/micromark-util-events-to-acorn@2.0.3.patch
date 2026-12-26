@@ -1,0 +1,231 @@
+diff --git a/index.js b/index.js
+index a8fddd70216026eddb0d80234a6c0345ba54e4b2..e24c2a65d31cc5cae554dc14e49a0e863a9519aa 100644
+--- a/index.js
++++ b/index.js
+@@ -1,2 +1,3 @@
+ // Note: types exposed from `index.d.ts`.
+ export { eventsToAcorn } from './lib/index.js';
++export { createLookahead } from './lib/lookahead.js';
+diff --git a/lib/index.js b/lib/index.js
+index 1403f0cc1f5daaaf3d2973283ac6a9c07a99b337..ca02489a251c881369aed04b3cc75047b6dba6a2 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -280,8 +280,10 @@ function collect(events, tokenTypes) {
+  */
+ function relativeToPoint(stops, relative) {
+   let index = 0;
+-  while (index < stops.length && stops[index][0] <= relative) {
+-    index += 1;
++  let end = stops.length;
++  while (index < end) {
++    const middle = index + end >>> 1;
++    if (stops[middle][0] <= relative) index = middle + 1;else end = middle;
+   }
+ 
+   // There are no points: that only occurs if there was an empty string.
+diff --git a/lib/lookahead.js b/lib/lookahead.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..e8207eb9fb8883eaeba1819ad3dc5f798af1e52a
+--- /dev/null
++++ b/lib/lookahead.js
+@@ -0,0 +1,200 @@
++// Added by orca-plugin-mdx-preview, see `tools/mdx-engine/README.md`.
++//
++// The tokenizers do not know where JavaScript ends, so they ask acorn at every
++// `}` (or blank line), each time from the start: quadratic in the size of the
++// block.
++// This parses the text after the current place once, and tells from that single
++// parse at which of the later places acorn is certain to fail, so that they can
++// be skipped.
++// It only answers “certain” if the text that was tokenized is, so far, equal to
++// the text that was parsed ahead.
++
++/** Characters to parse the regular way before a lookahead pays off. */
++const budget = 1024;
++
++/** Characters that acorn may peek at after its position, at most two words. */
++const peek = /(?:(?:\s|\/\/.*|\/\*[^]*?\*\/)*\S{0,64}\w*){2}/y;
++
++/** A token that is cut off by the end of the window ends at most this far from it. */
++const margin = 64;
++const stop = {};
++
++/** Tokens after which acorn does not peek, by label. */
++const punctuation = new Set(['{', '}', '(', ')', '[', ']', '${', ',', ';']);
++
++/**
++ * @param {object} options
++ * @param {'esm' | 'expression' | 'spread'} options.kind
++ * @param {Acorn} options.acorn
++ *   Parser class; its `source` field is the document that is being parsed.
++ * @param {AcornOptions | null | undefined} options.acornOptions
++ * @param {Array<TokenType>} options.tokenTypes
++ * @param {number} options.eventStart
++ * @param {Point} options.start
++ *   Place where the JavaScript starts.
++ * @param {string} options.prefix
++ * @returns {(events: Array<Event>, now: Point) => boolean}
++ *   Whether parsing `events`, which end at `now`, is certain to fail: with any
++ *   error for expressions, with an error at the end for ESM.
++ */
++export function createLookahead(options) {
++  const {
++    acorn,
++    kind,
++    start
++  } = options;
++  const document = acorn.source;
++  // What is at every place that is asked about.
++  const edge = kind === 'esm' ? /[\r\n]/ : /}/;
++  let dead = typeof document !== 'string';
++  let spent = 0;
++  let eventIndex = options.eventStart;
++  // What is tokenized, without whitespace at the start of lines: that is where
++  // containers and indents are dropped, and it never decides where a token ends.
++  let text = options.prefix;
++  let atLineStart = false;
++  // What is parsed ahead: `text`, and what probably follows.
++  let ahead = '';
++  let verifyEnd = 0;
++  // Look again when `text` gets here.
++  let lookAgain = 0;
++  /** @type {Array<[from: number, to: number]>} */
++  let failing = [];
++  /** @type {RegExp | undefined} */
++  let linePrefix;
++  return isCertainToFail;
++
++  function isCertainToFail(events, now) {
++    if (dead) return false;
++    if (spent <= budget) {
++      spent += now.offset - start.offset;
++      return false;
++    }
++    collect(events);
++    if (!dead && text.length >= lookAgain) look(now.offset);
++    if (text.length < verifyEnd && !edge.test(ahead.charAt(text.length))) dead = true;
++    if (dead) return false;
++    while (failing.length > 0 && failing[0][1] < text.length) failing.shift();
++    return failing.length > 0 && failing[0][0] <= text.length;
++  }
++
++  /** Add new events to `text`, and check them against `ahead`. */
++  function collect(events) {
++    for (; eventIndex < events.length; eventIndex++) {
++      const [action, token, context] = events[eventIndex];
++      const eol = token.type === 'lineEnding';
++      if (action !== 'enter' || !eol && !options.tokenTypes.includes(token.type)) continue;
++      let value = context.sliceSerialize(token);
++      if (atLineStart && !eol) value = value.replace(/^[\t ]+/, '');
++      if (eol || value) atLineStart = eol;
++      const rest = verifyEnd - text.length;
++      if (rest > 0 && !ahead.startsWith(value.slice(0, rest), text.length)) dead = true;
++      text += value;
++    }
++  }
++
++  function look(offset) {
++    const size = 4 * Math.max(text.length, budget);
++    const complete = offset + size >= document.length;
++    if (!linePrefix) {
++      const line = document.slice(start.offset - start.column + 1, start.offset);
++      const containers = /^(?:[\t ]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[\t ])))*/.exec(line)[0];
++      const quotes = containers.split('>').length - 1;
++      linePrefix = new RegExp('([\\r\\n])[\\t ]*(?:>[\\t ]*){0,' + quotes + '}', 'g');
++    }
++    ahead = text + document.slice(offset, offset + size).replace(linePrefix, '$1');
++    failing = [];
++
++    // acorn sees these as line endings, `empty` does not.
++    if (/[\u2028\u2029]/.test(ahead)) {
++      dead = true;
++      return;
++    }
++    let depth = 0;
++    let end = 0;
++    let afterPunctuation = false;
++    let oddComment = -1;
++    /** @type {Parser | undefined} Not yet there for a hashbang. */
++    let parser;
++    parser = new acorn(Object.assign({}, options.acornOptions, {
++      locations: false,
++      preserveParens: true,
++      onComment(block, value, from) {
++        // `empty` sees the start of a block comment in this line comment, which
++        // matters before and after the expression.
++        if (!block && /^\*|\/\*/.test(value)) {
++          oddComment = from;
++          if (kind !== 'esm' && !(parser?.lastTokEnd > options.prefix.length)) dead = true;
++        }
++      },
++      onToken: kind === 'expression' ? undefined : onToken
++    }), ahead, 0);
++    /** @type {AcornError | undefined} */
++    let error;
++    try {
++      if (kind === 'esm') {
++        parser.parse();
++      } else {
++        parser.nextToken();
++        parser.parseExpression();
++      }
++    } catch (error_) {
++      if (error_ !== stop) {
++        error = error_;
++        // Where the stack overflows differs from parse to parse.
++        if (typeof error.pos !== 'number' || /stack/.test(error.message)) dead = true;
++      }
++    }
++    if (dead) return;
++    const cut = parser.pos >= ahead.length;
++    const unterminated = error && /^Unterminated (?:comment|template|JSX contents)/.test(error.message);
++    peek.lastIndex = parser.pos;
++    peek.test(ahead);
++    const peekEnd = peek.lastIndex;
++    const terminal = complete || peekEnd + margin < ahead.length;
++    if (kind === 'esm') {
++      addGap(parser.start);
++      if (unterminated) failing.push([error.pos + 1, ahead.length - 1]);
++      verifyEnd = ahead.length;
++      lookAgain = ahead.length;
++    } else if (cut || unterminated) {
++      // Every `}` in here is in something that is still open.
++      failing.push([0, ahead.length - 2]);
++      verifyEnd = ahead.length;
++      lookAgain = ahead.length - 1;
++    } else {
++      // Every `}` before the current token is in something that acorn already
++      // read, thus cutting there leaves that open.
++      failing.push([0, parser.start - 1]);
++      verifyEnd = terminal ? peekEnd : ahead.length;
++      lookAgain = terminal ? Number.POSITIVE_INFINITY : parser.start;
++      // An error, or content after the expression: more text does not help.
++      if (terminal && (error || parser.type.label !== '}' && oddComment < parser.lastTokEnd)) {
++        failing.push([peekEnd, Number.POSITIVE_INFINITY]);
++      }
++    }
++
++    /** Called when acorn moves past a token. */
++    function onToken(token) {
++      const label = token.type.label;
++      if (kind === 'esm') {
++        addGap(token.start);
++        if (label === 'template' || label === 'jsxText') failing.push([token.start + 1, token.end - 1]);
++      }
++      if (label === '{' || label === '${' || kind === 'esm' && (label === '(' || label === '[')) {
++        depth++;
++      } else if (label === '}' || kind === 'esm' && (label === ')' || label === ']')) {
++        depth--;
++        // The brace that closes the spread itself.
++        if (kind === 'spread' && depth === 0) throw stop;
++      }
++      afterPunctuation = punctuation.has(label);
++      end = token.end;
++    }
++
++    /** Blank lines between tokens, when there is an open bracket. */
++    function addGap(to) {
++      if (depth > 0 && afterPunctuation && to - end > 1) failing.push([end, to]);
++    }
++  }
++}

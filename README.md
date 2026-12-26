@@ -231,3 +231,4 @@ orca plugin dev reload . --json
 | `orca plugin test . --json` | Executes unit tests (`editor/*.test.ts` and `worker/worker.test.ts`) |
 | `orca plugin dev load . --approve --json` | Registers and approves the local folder as a development plugin in Orca |
 | `orca plugin dev reload . --json` | Reloads development plugin changes immediately |
+| `tools/mdx-engine/build.sh` | Rebuilds the vendored parser `editor/vendor/mdx-engine.js`, see [`tools/mdx-engine`](./tools/mdx-engine/README.md) |
