@@ -181,6 +181,9 @@ export async function verifyKnownLocation(
     if (scope && !authorized) return notFound
     // Keeps the scope of a document in use from being evicted
     options.dynamicScopes?.authorize(authorized)
+    await options.mruStore?.record(
+      matches.map((file) => ({ dir: path.dirname(file), scopeRoot: root }))
+    )
     return { files: matches, root }
   }
 

@@ -272,7 +272,7 @@ describe('document location across live updates', () => {
 
   const setup = (
     answer: (input: LocateInput) => LocateOutput | Promise<LocateOutput>,
-    timing: { searchSettleMs?: number; searchMaxWaitMs?: number } = {}
+    timing: { searchSettleMs?: number; searchMaxWaitMs?: number; searchHoldMs?: number } = {}
   ) => {
     const checks: LocateInput[] = []
     const searches: LocateInput[] = []
@@ -352,49 +352,97 @@ describe('document location across live updates', () => {
       s.loader.dispose()
     }))
 
-  test('keeps showing images during a burst of unsaved edits and searches once after it', () =>
+  test('searches once at the start of a burst of unsaved edits and once after it', () =>
     withFakeDocument(async () => {
       const s = setup((i) => (i.known ? unsaved : s.searches.length === 1 ? guide : nowhere), {
         searchSettleMs: 250
       })
       await s.update('saved')
       for (let i = 0; i < 20; i++) await s.update(`unsaved ${i}`)
-      assert.equal(s.searches.length, 1)
+      assert.equal(s.searches.length, 2)
       assert.equal(s.imageDocFiles.length, 21)
       assert.ok(s.imageDocFiles.every((files) => files[0] === guide.files[0]))
 
-      await until(() => s.searches.length > 1)
+      await until(() => s.searches.length > 2)
       await sleep(20)
-      assert.equal(s.searches.length, 2)
-      assert.equal(s.searches[1].fingerprint.hash, s.checks[s.checks.length - 1].fingerprint.hash)
+      assert.equal(s.searches.length, 3)
+      assert.equal(s.searches[2].fingerprint.hash, s.checks[s.checks.length - 1].fingerprint.hash)
       assert.deepEqual(s.loader.lastLocation, guide)
       // Nothing moved, so the images are not requested again
       assert.equal(s.imageDocFiles.length, 21)
       s.loader.dispose()
     }))
 
-  test('loads images from the new folder when the frame shows a different document', () =>
+  test('searches at once for an unsaved edit that follows a pause or a saved edit', () =>
     withFakeDocument(async () => {
-      const s = setup((i) => (i.known ? unsaved : s.searches.length === 1 ? guide : other), {
-        searchSettleMs: 10
-      })
+      let onDisk = true
+      const s = setup((i) => (onDisk ? guide : i.known ? unsaved : nowhere), { searchSettleMs: 200 })
+      await s.update('saved')
+      onDisk = false
+      await s.update('unsaved')
+      assert.equal(s.searches.length, 2)
+      onDisk = true
+      await s.update('saved again')
+      onDisk = false
+      await s.update('unsaved again')
+      assert.equal(s.searches.length, 3)
+
+      await sleep(250)
+      await s.update('unsaved after a pause')
+      assert.equal(s.searches.length, 4)
+      s.loader.dispose()
+    }))
+
+  test('never requests images from the last folder when the text is in a different document', () =>
+    withFakeDocument(async () => {
+      const s = setup((i) => (i.known ? unsaved : s.searches.length === 1 ? guide : other))
       await s.update('guide')
       await s.update('another document')
-      await until(() => s.imageDocFiles.length > 2)
+      assert.deepEqual(s.imageDocFiles, [guide.files, other.files])
+      s.loader.dispose()
+    }))
+
+  test('moves images to a document that is found only after the unsaved edits settle', () =>
+    withFakeDocument(async () => {
+      const s = setup(
+        (i) => (i.known ? unsaved : [guide, nowhere, other][s.searches.length - 1] ?? other),
+        { searchSettleMs: 100 }
+      )
+      await s.update('guide')
+      await s.update('unsaved')
+      await s.update('saved elsewhere')
+      assert.deepEqual(s.loader.lastLocation, guide)
+      await until(() => s.imageDocFiles.length > 3)
       assert.deepEqual(s.loader.lastLocation, other)
-      assert.deepEqual(s.imageDocFiles[s.imageDocFiles.length - 1], other.files)
+      assert.deepEqual(s.imageDocFiles[3], other.files)
       s.loader.dispose()
     }))
 
   test('still searches when unsaved edits never pause', () =>
     withFakeDocument(async () => {
-      const s = setup((i) => (i.known ? unsaved : guide), { searchSettleMs: 1000, searchMaxWaitMs: 40 })
+      const s = setup((i) => (i.known ? unsaved : s.searches.length === 1 ? guide : nowhere), {
+        searchSettleMs: 60_000,
+        searchMaxWaitMs: 40
+      })
       await s.update('saved')
       for (let i = 0; i < 12; i++) {
         await s.update(`unsaved ${i}`)
         await sleep(10)
       }
-      assert.ok(s.searches.length >= 2)
+      assert.ok(s.searches.length > 2)
+      s.loader.dispose()
+    }))
+
+  test('a full search that never answers does not block later ones', () =>
+    withFakeDocument(async () => {
+      const s = setup((i) => (s.searches.length === 1 ? new Promise(() => {}) : guide), {
+        searchHoldMs: 20
+      })
+      void s.update('v1')
+      await s.update('v2')
+      assert.equal(s.searches.length, 2)
+      assert.deepEqual(s.loader.lastLocation, guide)
+      assert.equal(s.figure.dataset.mdxImage, 'loaded')
       s.loader.dispose()
     }))
 
@@ -451,11 +499,13 @@ describe('document location across live updates', () => {
 
   test('does not search after dispose', () =>
     withFakeDocument(async () => {
-      const s = setup((i) => (i.known ? unsaved : guide), { searchSettleMs: 10 })
-      await s.update('v1')
-      await s.update('v2')
+      const s = setup((i) => (i.known ? unsaved : s.searches.length === 1 ? guide : nowhere), {
+        searchSettleMs: 100
+      })
+      for (const text of ['v1', 'v2', 'v3']) await s.update(text)
+      assert.equal(s.searches.length, 2)
       s.loader.dispose()
-      await sleep(50)
-      assert.equal(s.searches.length, 1)
+      await sleep(150)
+      assert.equal(s.searches.length, 2)
     }))
 })
