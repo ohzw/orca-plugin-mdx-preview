@@ -444,7 +444,7 @@ export async function resolveAndReadImage(
     if (!deps.loadRemoteImages) {
       return { status: 'missing', reason: 'remote-disabled' }
     }
-    const outcome = await deps.remoteFetcher.fetch(src)
+    const outcome = await deps.remoteFetcher.fetch(src, offset)
     if (!outcome.ok) {
       return {
         status: 'missing',
@@ -452,13 +452,17 @@ export async function resolveAndReadImage(
         message: outcome.message
       }
     }
-    return serveBufferChunk(
+    const chunk = serveBufferChunk(
       outcome.entry.bytes,
       outcome.entry.mime,
       outcome.entry.etag,
       offset,
       requestEtag
     )
+    if (chunk.status !== 'data' || chunk.done) {
+      deps.remoteFetcher.endTransfer(outcome.entry)
+    }
+    return chunk
   }
 
   // Reject non-file URI schemes (javascript:, data:, ftp:, etc.) — while preserving Windows drive paths like `C:\...`

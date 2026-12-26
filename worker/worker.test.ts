@@ -1,4 +1,6 @@
 import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, assert, describe, mockHost, mountWorker, test } from 'orca/testing'
@@ -11,7 +13,13 @@ import { RootFileIndexer } from './indexer'
 import { locateDocumentByFingerprint } from './locate'
 import { MRU_STORAGE_KEY, RecentDirectoriesStore } from './mru'
 import { extractOpenTabsFromPayload, locateViaOpenTabs } from './open-tabs'
-import { RemoteImageFetcher, type TransportRequest, type TransportResponse } from './remote'
+import {
+  defaultHttpTransport,
+  RemoteImageFetcher,
+  type RemoteFetcherOptions,
+  type TransportRequest,
+  type TransportResponse
+} from './remote'
 import { DynamicScopeRegistry, parseExtraFolders, type DiscoveredRoots } from './roots'
 import {
   canonicalRealpath,
@@ -556,6 +564,181 @@ describe('Remote image SSRF guard & caching', () => {
     assert.equal(tooLarge.ok, false)
     if (!tooLarge.ok) assert.equal(tooLarge.reason, 'too-large')
     assert.ok(MAX_IMAGE_BYTES === 24 * 1024 * 1024)
+  })
+})
+
+describe('Remote image transfers download once within the memory limit', () => {
+  const IMAGE_BYTES = 2 * CHUNK_BYTES + 1000 // three chunks
+
+  const urlOf = (name: string): string => `https://example.com/${name}.png`
+
+  /** Each path is served as `IMAGE_BYTES` of a value derived from its name and `version.current`. */
+  function setup(options: RemoteFetcherOptions = {}) {
+    const requests: string[] = []
+    const version = { current: 0 }
+    const bodyOf = (pathname: string): Buffer =>
+      Buffer.alloc(IMAGE_BYTES, `${pathname}#${version.current}`)
+    const fetcher = new RemoteImageFetcher({
+      dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      transport: async (req) => {
+        requests.push(req.url.pathname)
+        const body = bodyOf(req.url.pathname)
+        return { statusCode: 200, headers: { 'content-type': 'image/png' }, body }
+      },
+      maxBytes: IMAGE_BYTES,
+      ...options
+    })
+    const deps = {
+      roots: makeRoots({}),
+      indexer: new RootFileIndexer(),
+      remoteFetcher: fetcher,
+      loadRemoteImages: true
+    }
+    const bridge: ImageWorkerBridge = {
+      locate: async () => ({ files: [], root: null }),
+      fetchImage: (input) => resolveAndReadImage(input, deps)
+    }
+    const load = async (name: string): Promise<void> => {
+      const expected = bodyOf(`/${name}.png`)
+      const res = await fetchImageChunked(bridge, { src: urlOf(name) })
+      assert.equal(res.status, 'loaded')
+      if (res.status === 'loaded') assert.equal(Buffer.compare(Buffer.from(res.bytes), expected), 0)
+    }
+    return { fetcher, bridge, requests, version, load }
+  }
+
+  test('concurrent images larger than the cache are each downloaded once', async () => {
+    const { requests, load } = setup({
+      cacheMaxBytes: IMAGE_BYTES / 2,
+      memoryMaxBytes: 2 * IMAGE_BYTES
+    })
+    // "a" is loaded by two previews at once
+    await Promise.all(['a', 'a', 'b', 'c', 'd', 'e', 'f'].map(load))
+    assert.deepEqual([...requests].sort(), ['/a.png', '/b.png', '/c.png', '/d.png', '/e.png', '/f.png'])
+  })
+
+  test('abandoned transfers give their memory back to waiting downloads', async () => {
+    const { bridge, requests, load } = setup({
+      cacheMaxBytes: IMAGE_BYTES,
+      memoryMaxBytes: 2 * IMAGE_BYTES,
+      transferIdleMs: 30
+    })
+    for (const name of ['gone1', 'gone2']) {
+      const first = await bridge.fetchImage({ src: urlOf(name) })
+      assert.equal(first.status, 'data')
+    }
+    await Promise.all(['a', 'b', 'c'].map(load))
+    assert.deepEqual([...requests].sort(), ['/a.png', '/b.png', '/c.png', '/gone1.png', '/gone2.png'])
+  })
+
+  test('expiry or a cache clear mid-transfer keeps the started version; the next transfer refetches', async () => {
+    // Negative TTL: every entry has expired by the time its second chunk is requested
+    const expired = setup({ cacheTtlMs: -1 })
+    await expired.load('a')
+    assert.equal(expired.requests.length, 1)
+    expired.version.current++
+    await expired.load('a')
+    assert.equal(expired.requests.length, 2)
+
+    const cleared = setup()
+    const clearingBridge: ImageWorkerBridge = {
+      ...cleared.bridge,
+      fetchImage: async (input) => {
+        const chunk = await cleared.bridge.fetchImage(input)
+        if (!input.offset) cleared.fetcher.clearCache()
+        return chunk
+      }
+    }
+    const res = await fetchImageChunked(clearingBridge, { src: urlOf('a') })
+    assert.equal(res.status, 'loaded')
+    assert.equal(cleared.requests.length, 1)
+    cleared.version.current++
+    await cleared.load('a')
+    assert.equal(cleared.requests.length, 2)
+  })
+
+  test('a transfer restarts on the new version when another preview refetched the image', async () => {
+    const { bridge, requests, version, load } = setup({ cacheTtlMs: 20 })
+    let interrupted = false
+    const res = await fetchImageChunked(
+      {
+        ...bridge,
+        fetchImage: async (input) => {
+          if (input.offset && !interrupted) {
+            interrupted = true
+            await new Promise((resolve) => setTimeout(resolve, 40))
+            version.current++
+            await load('a')
+          }
+          return bridge.fetchImage(input)
+        }
+      },
+      { src: urlOf('a') }
+    )
+    assert.equal(res.status, 'loaded')
+    if (res.status === 'loaded') {
+      assert.equal(Buffer.compare(Buffer.from(res.bytes), Buffer.alloc(IMAGE_BYTES, '/a.png#1')), 0)
+    }
+    assert.equal(requests.length, 2)
+  })
+
+  test('failed downloads release the memory they reserved', async () => {
+    let failing = true
+    const { load, fetcher } = setup({
+      memoryMaxBytes: IMAGE_BYTES,
+      transport: async (req) => {
+        await req.reserve(IMAGE_BYTES)
+        if (failing) throw new Error('socket hang up')
+        return {
+          statusCode: 200,
+          headers: { 'content-type': 'image/png' },
+          body: Buffer.alloc(IMAGE_BYTES, `${req.url.pathname}#0`)
+        }
+      }
+    })
+    for (let i = 0; i < 3; i++) {
+      const outcome = await fetcher.fetch(urlOf('a'))
+      assert.equal(outcome.ok, false)
+    }
+    failing = false
+    await load('a')
+  })
+
+  test('the default transport waits for memory before reading a body, without using up its timeout', async () => {
+    const server = http.createServer((_req: http.IncomingMessage, res: http.ServerResponse) => {
+      res.writeHead(200, { 'content-type': 'image/png', 'content-length': IMAGE_BYTES })
+      res.end(Buffer.alloc(IMAGE_BYTES, 1))
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    const fetcher = new RemoteImageFetcher({
+      dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      transport: (req) =>
+        defaultHttpTransport({
+          ...req,
+          url: new URL(`http://example.com:${port}${req.url.pathname}`),
+          resolvedAddress: { address: '127.0.0.1', family: 4 }
+        }),
+      timeoutMs: 1000,
+      maxBytes: IMAGE_BYTES,
+      memoryMaxBytes: IMAGE_BYTES
+    })
+    try {
+      const first = await fetcher.fetch(urlOf('first'))
+      assert.ok(first.ok)
+      let settled = false
+      const second = fetcher.fetch(urlOf('second')).finally(() => {
+        settled = true
+      })
+      await new Promise((resolve) => setTimeout(resolve, 1300))
+      assert.equal(settled, false)
+      if (first.ok) fetcher.endTransfer(first.entry)
+      const outcome = await second
+      assert.ok(outcome.ok && outcome.entry.bytes.length === IMAGE_BYTES)
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
   })
 })
 
