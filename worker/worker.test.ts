@@ -9,7 +9,7 @@ import * as workerModule from './index'
 import { resolveAndReadImage } from './images'
 import { RootFileIndexer } from './indexer'
 import { locateDocumentByFingerprint } from './locate'
-import { MRU_STORAGE_KEY, RecentDirectoriesStore } from './mru'
+import { MRU_CHECK_TTL_MS, MRU_STORAGE_KEY, RecentDirectoriesStore } from './mru'
 import { extractOpenTabsFromPayload, locateViaOpenTabs } from './open-tabs'
 import { RemoteImageFetcher, type TransportRequest, type TransportResponse } from './remote'
 import { DynamicScopeRegistry, parseExtraFolders, type DiscoveredRoots } from './roots'
@@ -909,5 +909,169 @@ describe('Cross-platform Windows/POSIX paths, dynamic scope boundaries, Stage 0 
     if (attachmentImg.status === 'data') {
       assert.equal(Buffer.from(attachmentImg.data, 'base64').toString('utf8'), svgText)
     }
+  })
+})
+
+describe('MRU folder checks', () => {
+  const realRealpath = fs.promises.realpath
+  const realNow = Date.now
+
+  afterEach(() => {
+    fs.promises.realpath = realRealpath
+    Date.now = realNow
+  })
+
+  /** Counts folder checks (one realpath each); `before` can hold one back or make it fail. */
+  function spyRealpath(before: (target: string) => Promise<void> | void = () => {}): string[] {
+    const calls: string[] = []
+    fs.promises.realpath = (async (target: string) => {
+      calls.push(target)
+      await before(target)
+      return realRealpath(target)
+    }) as typeof fs.promises.realpath
+    return calls
+  }
+
+  function makeStorage(dirs: { dir: string; scopeRoot: string }[]) {
+    const data = new Map<string, unknown>([
+      [MRU_STORAGE_KEY, dirs.map((d, i) => ({ ...d, updatedAt: i }))]
+    ])
+    return {
+      get: async (k: string) => {
+        // The host answers over IPC, never in the same tick
+        await new Promise((resolve) => setTimeout(resolve, 1))
+        return (data.get(k) ?? null) as never
+      },
+      set: async (k: string, v: unknown) => {
+        data.set(k, v)
+      },
+      dirs: () => (data.get(MRU_STORAGE_KEY) as { dir: string }[]).map((e) => e.dir)
+    }
+  }
+
+  async function makeScopedDirs(names: string[]): Promise<{ dir: string; scopeRoot: string }[]> {
+    const base = await makeTempDir('mdx-mru-')
+    return Promise.all(
+      names.map(async (name) => {
+        const scopeRoot = path.join(base, name)
+        const dir = path.join(scopeRoot, 'docs')
+        await fs.promises.mkdir(dir, { recursive: true })
+        return { dir, scopeRoot }
+      })
+    )
+  }
+
+  test('concurrent first calls share one check per folder, reused until it expires or the clock goes back', async () => {
+    const dirs = await makeScopedDirs(['a', 'b', 'c'])
+    const store = new RecentDirectoriesStore(makeStorage(dirs))
+    let now = realNow()
+    Date.now = () => now
+    const calls = spyRealpath()
+
+    const lists = await Promise.all(Array.from({ length: 20 }, () => store.list()))
+    for (const list of lists) {
+      assert.deepEqual(list.map((e) => e.dir), dirs.map((d) => d.dir))
+    }
+    assert.equal(calls.length, 6)
+
+    // A caller changing its result must not affect the next one
+    lists[0][0].scopeRoot = '/'
+    lists[0].length = 0
+    now += MRU_CHECK_TTL_MS - 1
+    assert.deepEqual((await store.list()).map((e) => e.scopeRoot), dirs.map((d) => d.scopeRoot))
+    assert.equal(calls.length, 6)
+
+    now += 1
+    await store.list()
+    assert.equal(calls.length, 12)
+
+    now -= 60_000
+    await store.list()
+    assert.equal(calls.length, 18)
+  })
+
+  test('record() shows in the next list() without checking the other folders again', async () => {
+    const [a, b, c] = await makeScopedDirs(['a', 'b', 'c'])
+    const store = new RecentDirectoriesStore(makeStorage([a, b]))
+    await store.list()
+
+    const calls = spyRealpath()
+    await store.record([c])
+    assert.deepEqual((await store.list()).map((e) => e.dir), [c.dir, a.dir, b.dir])
+    await store.record([b])
+    assert.deepEqual((await store.list()).map((e) => e.dir), [b.dir, c.dir, a.dir])
+    assert.deepEqual([...calls].sort(), [b.dir, b.scopeRoot, c.dir, c.scopeRoot].sort())
+  })
+
+  test('a check still running when record() runs neither hides nor prunes the recorded folder', async () => {
+    const [a, b, c] = await makeScopedDirs(['a', 'b', 'c'])
+    const storage = makeStorage([a, b])
+    const store = new RecentDirectoriesStore(storage)
+
+    let release = (): void => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let started = (): void => {}
+    const running = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    let held = false
+    spyRealpath(async (target) => {
+      if (target !== a.dir || held) return
+      held = true
+      started()
+      await gate
+      throw new Error('ENOENT')
+    })
+
+    const older = store.list()
+    await running
+    await store.record([a])
+    await store.record([c])
+    release()
+    assert.deepEqual((await older).map((e) => e.dir), [b.dir])
+
+    assert.deepEqual((await store.list()).map((e) => e.dir), [c.dir, a.dir, b.dir])
+    assert.deepEqual(storage.dirs(), [c.dir, a.dir, b.dir])
+  })
+
+  test('a folder swapped for a symlink or deleted while its check is reused serves nothing, then is pruned', async () => {
+    const [a, outside] = await makeScopedDirs(['a', 'outside'])
+    const doc = path.join(a.dir, 'doc.mdx')
+    for (const { dir } of [a, outside]) {
+      await writeFixture(path.join(dir, 'doc.mdx'), '# doc\n')
+      await writeFixture(path.join(dir, 'x.png'), dir)
+    }
+    const storage = makeStorage([a])
+    const store = new RecentDirectoriesStore(storage)
+    let now = realNow()
+    Date.now = () => now
+
+    const readImage = async (): Promise<string> => {
+      const mruEntries = await store.list()
+      const res = await resolveAndReadImage(
+        { src: 'x.png', docFiles: [doc] },
+        {
+          roots: makeRoots({}),
+          indexer: new RootFileIndexer(),
+          remoteFetcher: new RemoteImageFetcher(),
+          loadRemoteImages: false,
+          mruEntries
+        }
+      )
+      return res.status
+    }
+
+    assert.equal(await readImage(), 'data')
+    await fs.promises.rm(a.scopeRoot, { recursive: true })
+    await fs.promises.symlink(outside.scopeRoot, a.scopeRoot)
+    assert.equal(await readImage(), 'missing')
+
+    await fs.promises.rm(a.scopeRoot)
+    assert.equal(await readImage(), 'missing')
+    now += MRU_CHECK_TTL_MS
+    assert.deepEqual(await store.list(), [])
+    assert.deepEqual(storage.dirs(), [])
   })
 })
