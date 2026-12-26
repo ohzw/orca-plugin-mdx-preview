@@ -3,7 +3,7 @@ import '../shared/protocol'
 import type { ImageRequestOutput, LocateOutput } from '../shared/protocol'
 import { resolveAndReadImage } from './images'
 import { RootFileIndexer } from './indexer'
-import { isValidFingerprint, locateDocumentByFingerprint } from './locate'
+import { isValidFingerprint, locateDocumentByFingerprint, verifyKnownLocation } from './locate'
 import { RecentDirectoriesStore } from './mru'
 import { RemoteImageFetcher } from './remote'
 import { DynamicScopeRegistry, RootsCache } from './roots'
@@ -48,11 +48,10 @@ export default function activate(orca: OrcaWorkerApi): void {
         return { files: [], root: null }
       }
       const roots = await rootsCache.get(orca)
-      return locateDocumentByFingerprint(input.fingerprint, roots, indexer, {
-        orca,
-        mruStore,
-        dynamicScopes
-      })
+      const options = { orca, mruStore, dynamicScopes }
+      return input.known === undefined
+        ? locateDocumentByFingerprint(input.fingerprint, roots, indexer, options)
+        : verifyKnownLocation(input.fingerprint, input.known, roots, options)
     })
   )
 

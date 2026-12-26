@@ -6,6 +6,7 @@ import {
   prepareSvgBlobBytes,
   type ImageWorkerBridge
 } from './images'
+import type { DocumentLocation, LocateInput, LocateOutput } from '../shared/protocol'
 
 describe('editor chunked image fetcher', () => {
   test('reassembles sequential base64 chunks into exact Uint8Array', async () => {
@@ -257,4 +258,204 @@ describe('editor chunked image fetcher', () => {
       ;(globalThis as unknown as { document: unknown }).document = prevDocument
     }
   })
+})
+
+describe('document location across live updates', () => {
+  const guide: DocumentLocation = { files: ['/repo/docs/guide.mdx'], root: '/repo' }
+  const other: DocumentLocation = { files: ['/repo/other/page.mdx'], root: '/repo' }
+  const nowhere: LocateOutput = { files: [], root: null }
+  const unsaved: LocateOutput = { ...nowhere, knownExists: true }
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+  const until = async (done: () => boolean): Promise<void> => {
+    for (let i = 0; i < 200 && !done(); i++) await sleep(10)
+  }
+
+  const setup = (
+    answer: (input: LocateInput) => LocateOutput | Promise<LocateOutput>,
+    timing: { searchSettleMs?: number; searchMaxWaitMs?: number } = {}
+  ) => {
+    const checks: LocateInput[] = []
+    const searches: LocateInput[] = []
+    const imageDocFiles: string[][] = []
+    let running = 0
+    const peak = { searches: 0 }
+    const figure = {
+      dataset: { imageSrc: './a.png', imageKind: 'relative' } as Record<string, string>,
+      classList: { add() {}, remove() {} },
+      querySelector: () => null,
+      replaceChildren() {},
+      append() {}
+    }
+    const loader = createDocumentImageLoader({
+      ...timing,
+      createObjectURL: () => 'blob:x',
+      revokeObjectURL: () => {},
+      bridge: {
+        locate: async (input) => {
+          if (input.known) {
+            checks.push(input)
+            return answer(input)
+          }
+          searches.push(input)
+          peak.searches = Math.max(peak.searches, ++running)
+          try {
+            return await answer(input)
+          } finally {
+            running--
+          }
+        },
+        fetchImage: async (input) => {
+          imageDocFiles.push(input.docFiles ?? [])
+          return {
+            status: 'data',
+            mime: 'image/png',
+            size: 3,
+            etag: 'v1',
+            offset: 0,
+            data: Buffer.from('PNG').toString('base64'),
+            done: true
+          }
+        }
+      }
+    })
+    const container = { querySelectorAll: () => [figure] } as unknown as HTMLElement
+    return {
+      loader,
+      checks,
+      searches,
+      imageDocFiles,
+      peak,
+      figure,
+      update: (text: string) => loader.hydrate(container, text)
+    }
+  }
+
+  const withFakeDocument = async (run: () => Promise<void>): Promise<void> => {
+    const prev = globalThis.document
+    const scope = globalThis as unknown as { document: unknown }
+    scope.document = {
+      createElement: () => ({ setAttribute() {}, append() {}, replaceChildren() {} })
+    }
+    try {
+      await run()
+    } finally {
+      scope.document = prev
+    }
+  }
+
+  test('checks the last location on each saved edit instead of searching again', () =>
+    withFakeDocument(async () => {
+      const s = setup(() => guide)
+      for (const text of ['v1', 'v2', 'v3']) await s.update(text)
+      assert.equal(s.searches.length, 1)
+      assert.deepEqual(s.checks.map((c) => c.known), [guide, guide])
+      s.loader.dispose()
+    }))
+
+  test('keeps showing images during a burst of unsaved edits and searches once after it', () =>
+    withFakeDocument(async () => {
+      const s = setup((i) => (i.known ? unsaved : s.searches.length === 1 ? guide : nowhere), {
+        searchSettleMs: 250
+      })
+      await s.update('saved')
+      for (let i = 0; i < 20; i++) await s.update(`unsaved ${i}`)
+      assert.equal(s.searches.length, 1)
+      assert.equal(s.imageDocFiles.length, 21)
+      assert.ok(s.imageDocFiles.every((files) => files[0] === guide.files[0]))
+
+      await until(() => s.searches.length > 1)
+      await sleep(20)
+      assert.equal(s.searches.length, 2)
+      assert.equal(s.searches[1].fingerprint.hash, s.checks[s.checks.length - 1].fingerprint.hash)
+      assert.deepEqual(s.loader.lastLocation, guide)
+      // Nothing moved, so the images are not requested again
+      assert.equal(s.imageDocFiles.length, 21)
+      s.loader.dispose()
+    }))
+
+  test('loads images from the new folder when the frame shows a different document', () =>
+    withFakeDocument(async () => {
+      const s = setup((i) => (i.known ? unsaved : s.searches.length === 1 ? guide : other), {
+        searchSettleMs: 10
+      })
+      await s.update('guide')
+      await s.update('another document')
+      await until(() => s.imageDocFiles.length > 2)
+      assert.deepEqual(s.loader.lastLocation, other)
+      assert.deepEqual(s.imageDocFiles[s.imageDocFiles.length - 1], other.files)
+      s.loader.dispose()
+    }))
+
+  test('still searches when unsaved edits never pause', () =>
+    withFakeDocument(async () => {
+      const s = setup((i) => (i.known ? unsaved : guide), { searchSettleMs: 1000, searchMaxWaitMs: 40 })
+      await s.update('saved')
+      for (let i = 0; i < 12; i++) {
+        await s.update(`unsaved ${i}`)
+        await sleep(10)
+      }
+      assert.ok(s.searches.length >= 2)
+      s.loader.dispose()
+    }))
+
+  test('searches in the same update when the last file is gone', () =>
+    withFakeDocument(async () => {
+      const s = setup((i) => (i.known ? nowhere : s.searches.length === 1 ? guide : other))
+      await s.update('v1')
+      await s.update('v2')
+      assert.equal(s.searches.length, 2)
+      assert.deepEqual(s.imageDocFiles[1], other.files)
+      s.loader.dispose()
+    }))
+
+  test('ignores the last location after a settings change', () =>
+    withFakeDocument(async () => {
+      const s = setup(() => guide)
+      await s.update('v1')
+      s.loader.onSettingsChanged()
+      await s.update('v1')
+      assert.equal(s.checks.length, 0)
+      assert.equal(s.searches.length, 2)
+      s.loader.dispose()
+    }))
+
+  test('runs one full search at a time for a document that is not on disk', () =>
+    withFakeDocument(async () => {
+      const s = setup(async () => {
+        await sleep(30)
+        return nowhere
+      })
+      await Promise.all(Array.from({ length: 20 }, (_, i) => s.update(`draft ${i}`)))
+      assert.equal(s.peak.searches, 1)
+      assert.equal(s.searches.length, 2)
+      // The newest update is the one that completes
+      assert.equal(s.imageDocFiles.length, 1)
+      assert.equal(s.figure.dataset.mdxImage, 'loaded')
+      s.loader.dispose()
+    }))
+
+  test('keeps the last location when a check is rejected, and recovers on the next update', () =>
+    withFakeDocument(async () => {
+      const s = setup((i) => {
+        if (i.known && s.checks.length === 1) throw new Error('timeout')
+        return guide
+      })
+      await s.update('v1')
+      await s.update('v2')
+      assert.deepEqual(s.imageDocFiles[1], guide.files)
+      assert.equal(s.figure.dataset.mdxImage, 'loaded')
+      await s.update('v3')
+      assert.equal(s.checks.length, 2)
+      s.loader.dispose()
+    }))
+
+  test('does not search after dispose', () =>
+    withFakeDocument(async () => {
+      const s = setup((i) => (i.known ? unsaved : guide), { searchSettleMs: 10 })
+      await s.update('v1')
+      await s.update('v2')
+      s.loader.dispose()
+      await sleep(50)
+      assert.equal(s.searches.length, 1)
+    }))
 })
