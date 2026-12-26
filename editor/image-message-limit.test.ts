@@ -229,12 +229,13 @@ describe('image loading under the message limit of Orca', () => {
 
   test('never waits for less than 50 ms or more than 10 s, whatever delay it is given', async () => {
     const delays = [undefined, 0, -1, 1, NaN, Infinity, 1e12, 400]
-    const { update } = setup(
-      (input) => dataFor(input),
-      () => {
-        if (delays.length > 0) throw hostError('rate_limited', delays.shift())
-      }
-    )
+    let requests = 0
+    const { update } = setup((input) => {
+      // Timers set while locating are not retries of an image request.
+      if (requests++ === 0) waits = []
+      if (delays.length > 0) throw hostError('rate_limited', delays.shift())
+      return dataFor(input)
+    })
     const opened = update(['./a.png'], 'text')
     await opened.done
     assert.deepEqual(opened.states(), ['loaded'])
