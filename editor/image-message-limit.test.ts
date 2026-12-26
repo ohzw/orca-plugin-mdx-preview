@@ -1,5 +1,8 @@
 import { afterEach, assert, beforeEach, describe, test } from 'orca/testing'
 import type { ImageRequestInput, ImageRequestOutput } from '../shared/protocol'
+import { resolveAndReadImage } from '../worker/images'
+import { RootFileIndexer } from '../worker/indexer'
+import { RemoteImageFetcher } from '../worker/remote'
 import { createDocumentImageLoader } from './images'
 
 const PNG_CHUNK = btoa('abc')
@@ -240,5 +243,86 @@ describe('image loading under the message limit of Orca', () => {
     await opened.done
     assert.deepEqual(opened.states(), ['loaded'])
     assert.deepEqual(waits, [1_000, 1_000, 50, 50, 1_000, 10_000, 10_000, 400])
+  })
+})
+
+describe('shown remote images that are checked again', () => {
+  const URL_A = 'https://example.com/a.png'
+
+  /** A loader on the real worker code, whose cache has always expired. */
+  function setupRemote(respond: () => number) {
+    const remoteFetcher = new RemoteImageFetcher({
+      cacheTtlMs: -1,
+      dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      transport: async () => ({
+        statusCode: respond(),
+        headers: { 'content-type': 'image/png' },
+        body: Buffer.from('abc')
+      })
+    })
+    const deps = {
+      roots: { locateOrder: [], suffixOrder: [], canonicalPaths: [], focusedRoot: null, broadDiscoveryRoots: [] },
+      indexer: new RootFileIndexer(),
+      remoteFetcher,
+      loadRemoteImages: true
+    }
+    return setup((input) => resolveAndReadImage(input, deps))
+  }
+
+  test('stay while the network or the server fails', async () => {
+    let respond = (): number => 200
+    const { update } = setupRemote(() => respond())
+    await update([URL_A], 'online').done
+
+    const failures: Record<string, () => number> = {
+      offline: () => {
+        throw new Error('ENETUNREACH')
+      },
+      'server error': () => 503,
+      'rate limit': () => 429
+    }
+    for (const [name, failure] of Object.entries(failures)) {
+      respond = failure
+      const edited = update([URL_A], name)
+      await edited.done
+      assert.deepEqual(edited.states(), ['loaded'], name)
+    }
+
+    // Without an image on screen the same failure still shows the placeholder
+    const added = update([URL_A, 'https://example.com/new.png'], 'new image')
+    await added.done
+    assert.deepEqual(added.states(), ['loaded', 'missing'])
+  })
+
+  for (const status of [404, 410]) {
+    test(`are removed when the server answers ${status}`, async () => {
+      let current = 200
+      const { update } = setupRemote(() => current)
+      await update([URL_A], 'one').done
+      current = status
+      const edited = update([URL_A], 'two')
+      await edited.done
+      assert.deepEqual(edited.states(), ['missing'])
+    })
+  }
+
+  test('do not suggest the Extra folders setting after a 404', async () => {
+    const badge = { textContent: '' }
+    const hint = { textContent: '', hidden: false }
+    const loader = createDocumentImageLoader({
+      bridge: {
+        locate: async () => ({ files: [], root: null }),
+        fetchImage: async () => ({ status: 'missing', reason: 'not-found' })
+      }
+    })
+    const figure = {
+      dataset: { imageSrc: URL_A, imageKind: 'external', mdxImage: 'pending' },
+      className: '',
+      classList: { add() {}, remove() {} },
+      querySelector: (selector: string) => (selector.endsWith('badge') ? badge : hint)
+    }
+    await loader.hydrate({ querySelectorAll: () => [figure] } as unknown as HTMLElement, 'text')
+    assert.equal(badge.textContent, 'External image unavailable')
+    assert.equal(hint.textContent, 'Could not load remote image.')
   })
 })

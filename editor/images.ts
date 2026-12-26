@@ -228,7 +228,7 @@ function describeMissingState(
       hint: 'Blocked for security (private/local network or disallowed scheme).'
     }
   }
-  if (reason === 'fetch-error' || (kind === 'external' && reason === 'unsupported')) {
+  if (reason === 'fetch-error' || kind === 'external') {
     return {
       badge: 'External image unavailable',
       hint: 'Could not load remote image.'
@@ -781,10 +781,11 @@ export function createDocumentImageLoader(options: ImageLoaderOptions = {}): Doc
           () => currentGen !== generation
         )
       } catch {
-        // Without an answer from the worker, an image that is already shown stays
-        if (existing || currentGen !== generation) return
+        if (currentGen !== generation) return
         outcome = { status: 'missing', reason: 'fetch-error' }
       }
+      // A failed check does not tell whether the image still exists, so a shown image stays
+      if (existing && outcome.status === 'missing' && outcome.reason === 'fetch-error') return
       if (outcome.status === 'missing') failedSrcs.add(src)
 
       if (currentGen !== generation) return
