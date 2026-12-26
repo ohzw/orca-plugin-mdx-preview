@@ -35,7 +35,11 @@ export interface RemoteImageEntry {
 
 export type RemoteFetchOutcome =
   | { ok: true; entry: RemoteImageEntry }
-  | { ok: false; reason: 'blocked' | 'too-large' | 'unsupported' | 'fetch-error'; message: string }
+  | {
+      ok: false
+      reason: 'not-found' | 'blocked' | 'too-large' | 'unsupported' | 'fetch-error'
+      message: string
+    }
 
 export interface ResolvedAddress {
   address: string
@@ -428,9 +432,11 @@ export class RemoteImageFetcher {
       }
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
+        // Only these say that the image is gone; other failures may be temporary
+        const gone = response.statusCode === 404 || response.statusCode === 410
         return {
           ok: false,
-          reason: 'fetch-error',
+          reason: gone ? 'not-found' : 'fetch-error',
           message: `HTTP ${response.statusCode}`
         }
       }
