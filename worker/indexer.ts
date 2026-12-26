@@ -61,6 +61,9 @@ export const BROAD_SKIPPED_DIR_NAMES = new Set([
 ])
 
 export const DEFAULT_INDEX_TTL_MS = 10_000
+/** Longest pause before all roots are searched again for an image that none of them holds. */
+export const MAX_SEARCH_PAUSE_MS = 60_000
+export const MAX_FAILED_SEARCHES = 2_000
 export const DEFAULT_MAX_INDEX_ENTRIES = 60_000
 export const DEFAULT_BROAD_MAX_DEPTH = 6
 export const DEFAULT_BROAD_MAX_ENTRIES = 35_000
@@ -279,6 +282,7 @@ export async function findDocumentInBroadRoots(
 export class RootFileIndexer {
   private readonly cache = new Map<string, RootIndex>()
   private readonly inflight = new Map<string, Promise<RootIndex>>()
+  private readonly failedSearches = new Map<string, { retryAt: number; pauseMs: number }>()
   private readonly ttlMs: number
   private readonly maxEntries: number
   private readonly homedir: string
@@ -290,10 +294,37 @@ export class RootFileIndexer {
   }
 
   invalidate(root?: string): void {
+    this.failedSearches.clear()
     if (root) {
       this.cache.delete(root)
     } else {
       this.cache.clear()
+    }
+  }
+
+  /** True while a search that found nothing is too recent to repeat across all roots. */
+  isSearchOnHold(key: string): boolean {
+    const failed = this.failedSearches.get(key)
+    return failed !== undefined && Date.now() < failed.retryAt
+  }
+
+  /** Remembers a search without result; each further failure doubles the pause before the next one. */
+  recordSearch(key: string, found: boolean): void {
+    if (found) {
+      this.failedSearches.delete(key)
+      return
+    }
+    // A parallel request for the same image has already recorded this failure
+    if (this.isSearchOnHold(key)) return
+    const previous = this.failedSearches.get(key)
+    const pauseMs = previous ? Math.min(previous.pauseMs * 2, MAX_SEARCH_PAUSE_MS) : this.ttlMs
+    // End on a multiple of the pause, so links that failed at different times share one scan
+    const retryAt = (Math.floor(Date.now() / pauseMs) + 1) * pauseMs
+    this.failedSearches.delete(key)
+    this.failedSearches.set(key, { retryAt, pauseMs })
+    if (this.failedSearches.size > MAX_FAILED_SEARCHES) {
+      const oldest = this.failedSearches.keys().next().value
+      if (oldest !== undefined) this.failedSearches.delete(oldest)
     }
   }
 
