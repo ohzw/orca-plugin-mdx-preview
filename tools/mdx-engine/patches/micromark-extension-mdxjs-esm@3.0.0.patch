@@ -1,0 +1,65 @@
+diff --git a/lib/syntax.js b/lib/syntax.js
+index ab906bf1a77f26f615de08bdf0b4196318b024f9..dac2db95cab78538dbadddbd08c990e560d5a477 100644
+--- a/lib/syntax.js
++++ b/lib/syntax.js
+@@ -22,7 +22,7 @@
+ 
+ import { blankLine } from 'micromark-core-commonmark';
+ import { asciiAlpha, markdownLineEnding } from 'micromark-util-character';
+-import { eventsToAcorn } from 'micromark-util-events-to-acorn';
++import { createLookahead, eventsToAcorn } from 'micromark-util-events-to-acorn';
+ import { positionFromEstree } from 'unist-util-position-from-estree';
+ import { VFileMessage } from 'vfile-message';
+ const blankLineBefore = {
+@@ -72,6 +72,10 @@ export function mdxjsEsm(options) {
+     const definedModuleSpecifiers = self.parser.definedModuleSpecifiers || (self.parser.definedModuleSpecifiers = []);
+     const eventStart = this.events.length + 1; // Add the main `mdxjsEsm` token
+     let buffer = '';
++    /** @type {Point} */
++    let pointStart;
++    /** @type {ReturnType<typeof createLookahead> | undefined} */
++    let isCertainToFail;
+     return self.interrupt ? nok : start;
+ 
+     /**
+@@ -86,7 +90,8 @@ export function mdxjsEsm(options) {
+      */
+     function start(code) {
+       // Only at the start of a line, not at whitespace or in a container.
+-      if (self.now().column > 1) return nok(code);
++      pointStart = self.now();
++      if (pointStart.column > 1) return nok(code);
+       effects.enter('mdxjsEsm');
+       effects.enter('mdxjsEsmData');
+       effects.consume(code);
+@@ -190,16 +195,29 @@ export function mdxjsEsm(options) {
+      * @type {State}
+      */
+     function atEnd(code) {
++      if (code !== null && isCertainToFail && isCertainToFail(self.events, self.now())) {
++        return continuationStart(code);
++      }
++      const prefix = definedModuleSpecifiers.length > 0 ? 'var ' + definedModuleSpecifiers.join(',') + '\n' : '';
+       const result = eventsToAcorn(self.events.slice(eventStart), {
+         acorn,
+         acornOptions,
+         tokenTypes: ['mdxjsEsmData'],
+-        prefix: definedModuleSpecifiers.length > 0 ? 'var ' + definedModuleSpecifiers.join(',') + '\n' : ''
++        prefix
+       });
+       if (result.error) {
+         // There’s an error, which could be solved with more content, and there
+         // is more content.
+         if (code !== null && result.swallow) {
++          isCertainToFail ||= createLookahead({
++            kind: 'esm',
++            acorn,
++            acornOptions,
++            tokenTypes: ['mdxjsEsmData'],
++            eventStart,
++            start: pointStart,
++            prefix
++          });
+           return continuationStart(code);
+         }
+         const error = new VFileMessage('Could not parse import/exports with acorn', {

@@ -1,0 +1,80 @@
+diff --git a/index.js b/index.js
+index f306223ded9446d19e3295f46e595616c62dd83c..3ace70901fb309087b57bc1474df61c51397075e 100644
+--- a/index.js
++++ b/index.js
+@@ -24,7 +24,7 @@
+ 
+ import { factorySpace } from 'micromark-factory-space';
+ import { markdownLineEnding, markdownSpace } from 'micromark-util-character';
+-import { eventsToAcorn } from 'micromark-util-events-to-acorn';
++import { createLookahead, eventsToAcorn } from 'micromark-util-events-to-acorn';
+ import { positionFromEstree } from 'unist-util-position-from-estree';
+ import { VFileMessage } from 'vfile-message';
+ 
+@@ -76,6 +76,10 @@ export function factoryMdxExpression(effects, ok, type, markerType, chunkType, a
+   let pointStart;
+   /** @type {Error} */
+   let lastCrash;
++  /** @type {ReturnType<typeof createLookahead> | undefined} */
++  let isCertainToFail;
++  // Size of `events` at the last `}`, if it was skipped.
++  let skippedEnd = 0;
+   return start;
+ 
+   /**
+@@ -109,6 +113,9 @@ export function factoryMdxExpression(effects, ok, type, markerType, chunkType, a
+    */
+   function before(code) {
+     if (code === null) {
++      if (skippedEnd) {
++        lastCrash = mdxExpressionParse.call(self, acorn, acornOptions, chunkType, eventStart, pointStart, allowEmpty || false, spread || false, skippedEnd).message;
++      }
+       if (lastCrash) throw lastCrash;
+       const error = new VFileMessage('Unexpected end of file in expression, expected a corresponding closing brace for `{`', {
+         place: self.now(),
+@@ -125,6 +132,12 @@ export function factoryMdxExpression(effects, ok, type, markerType, chunkType, a
+       return eolAfter;
+     }
+     if (code === 125 && size === 0) {
++      if (isCertainToFail && isCertainToFail(self.events, self.now())) {
++        skippedEnd = self.events.length;
++        effects.enter(chunkType);
++        effects.consume(code);
++        return inside;
++      }
+       /** @type {MdxSignal} */
+       const next = acorn ? mdxExpressionParse.call(self, acorn, acornOptions, chunkType, eventStart, pointStart, allowEmpty || false, spread || false) : {
+         type: 'ok',
+@@ -143,6 +156,16 @@ export function factoryMdxExpression(effects, ok, type, markerType, chunkType, a
+         return ok;
+       }
+       lastCrash = next.message;
++      skippedEnd = 0;
++      isCertainToFail ||= createLookahead({
++        kind: spread ? 'spread' : 'expression',
++        acorn,
++        acornOptions,
++        tokenTypes: [chunkType],
++        eventStart,
++        start: pointStart,
++        prefix: spread ? '({' : ''
++      });
+       effects.enter(chunkType);
+       effects.consume(code);
+       return inside;
+@@ -238,12 +261,13 @@ export function factoryMdxExpression(effects, ok, type, markerType, chunkType, a
+  * @param {Point} pointStart
+  * @param {boolean} allowEmpty
+  * @param {boolean} spread
++ * @param {number | undefined} [eventEnd]
+  * @returns {MdxSignal}
+  */
+ // eslint-disable-next-line max-params
+-function mdxExpressionParse(acorn, acornOptions, chunkType, eventStart, pointStart, allowEmpty, spread) {
++function mdxExpressionParse(acorn, acornOptions, chunkType, eventStart, pointStart, allowEmpty, spread, eventEnd) {
+   // Gnostic mode: parse w/ acorn.
+-  const result = eventsToAcorn(this.events.slice(eventStart), {
++  const result = eventsToAcorn(this.events.slice(eventStart, eventEnd), {
+     acorn,
+     tokenTypes: [chunkType],
+     acornOptions,
