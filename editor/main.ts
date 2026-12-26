@@ -637,12 +637,8 @@ async function boot(): Promise<void> {
   const imageLoader = createDocumentImageLoader()
   let latestSource = ''
 
-  onThemeSwitch = () => {
-    imageLoader.onThemeChanged()
-    if (latestSource) {
-      renderSource(latestSource, true)
-    }
-  }
+  // Rendered HTML depends on neither the theme nor plugin settings; only images do.
+  onThemeSwitch = () => imageLoader.onThemeChanged(article)
 
   const renderSource = (source: string, preserveScroll: boolean): void => {
     latestSource = source
@@ -681,7 +677,7 @@ async function boot(): Promise<void> {
     orca.plugin.on('mdx.settingsChanged', () => {
       imageLoader.onSettingsChanged()
       if (latestSource) {
-        renderSource(latestSource, true)
+        void imageLoader.hydrate(article, latestSource)
       }
     })
   }
