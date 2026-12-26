@@ -1,5 +1,6 @@
 import '../shared/protocol'
 import { createDocumentImageLoader } from './images'
+import { createLiveUpdates } from './live-updates'
 import { escapeHtml, renderMdx } from './renderer'
 import { MDX_PREVIEW_STYLES } from './styles'
 import { startPreview } from './sync'
@@ -695,8 +696,14 @@ async function boot(): Promise<void> {
   const session = await startPreview()
   syncProseSansFont()
   renderSource(session.value, false)
-  session.onReplace((nextText) => {
+  const updates = createLiveUpdates(session.value, (nextText) => {
     renderSource(nextText, true)
+  })
+  session.onReplace((nextText) => {
+    updates.push(nextText)
+  })
+  window.addEventListener('beforeunload', () => {
+    updates.dispose()
   })
 }
 
