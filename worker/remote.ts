@@ -12,14 +12,10 @@ export const REMOTE_CACHE_TTL_MS = 60_000
 export const REMOTE_CACHE_MAX_BYTES = 48 * 1024 * 1024
 export const REMOTE_CACHE_MAX_ENTRIES = 64
 /**
- * Hard limit for every remote image body held by the worker: downloads in progress, images being
- * read by a preview, and idle cache entries. Further downloads wait. It fits the four images one
- * preview loads at once, at their largest, and leaves room for ordinary images while those stall
- * or are abandoned. (A body sent without a length is briefly held twice, one image at a time.)
+ * A transfer with no chunk request for this long counts as abandoned. Must exceed the 10 s a live
+ * transfer can pause for when Orca limits a preview's messages; nothing waits for this to pass.
  */
-export const REMOTE_MEMORY_MAX_BYTES = 5 * MAX_IMAGE_BYTES
-/** A transfer with no chunk request for this long is treated as abandoned. */
-export const REMOTE_TRANSFER_IDLE_MS = 2_000
+export const REMOTE_TRANSFER_IDLE_MS = 20_000
 
 const ALLOWED_REMOTE_MIMES: Readonly<Record<string, string>> = {
   'image/png': 'image/png',
@@ -40,7 +36,7 @@ export interface RemoteImageEntry {
   mime: string
   etag: string
   fetchedAt: number
-  /** Transfers currently reading this entry; it is not evicted while they stay active. */
+  /** Transfers reading this entry; it is not evicted while the last read is recent. */
   transfers: number
   lastReadAt: number
 }
@@ -61,8 +57,6 @@ export interface TransportRequest {
   resolvedAddress: ResolvedAddress
   timeoutMs: number
   maxBytes: number
-  /** Resolves once `bytes` of memory are set aside; call at most once, before reading the body. */
-  reserve: (bytes: number) => Promise<void>
 }
 
 export interface TransportResponse {
@@ -82,13 +76,7 @@ export interface RemoteFetcherOptions {
   cacheTtlMs?: number
   cacheMaxBytes?: number
   cacheMaxEntries?: number
-  memoryMaxBytes?: number
   transferIdleMs?: number
-}
-
-interface RemoteDownload {
-  readers: number
-  reservedBytes: number
 }
 
 export async function defaultDnsLookup(hostname: string): Promise<ResolvedAddress[]> {
@@ -191,16 +179,13 @@ export function defaultHttpTransport(req: TransportRequest): Promise<TransportRe
       servername: isHttps && net.isIP(req.url.hostname.replace(/^\[|\]$/g, '')) === 0 ? req.url.hostname : undefined
     }
 
-    // An idle keep-alive socket keeps these closures alive, so once settled they must not reach the
-    // body: neither through the promise nor through the read buffers below
-    let pending: { resolve: typeof resolve; reject: typeof reject } | null = { resolve, reject }
+    let settled = false
     const finish = (err: Error | null, res?: TransportResponse): void => {
-      if (!pending) return
-      const settle = pending
-      pending = null
+      if (settled) return
+      settled = true
       clearTimeout(timer)
-      if (err) settle.reject(err)
-      else settle.resolve(res!)
+      if (err) reject(err)
+      else resolve(res!)
     }
 
     const clientReq = mod.request(requestOptions, (res) => {
@@ -225,47 +210,34 @@ export function defaultHttpTransport(req: TransportRequest): Promise<TransportRe
         return
       }
 
+      const chunks: Buffer[] = []
+      let totalBytes = 0
+
+      res.on('data', (chunk: Buffer) => {
+        totalBytes += chunk.length
+        if (totalBytes > req.maxBytes) {
+          res.destroy()
+          finish(new PayloadTooLargeError(`Image exceeds ${req.maxBytes} byte limit`))
+          return
+        }
+        chunks.push(chunk)
+      })
+
+      res.on('end', () => {
+        const body = Buffer.concat(chunks, totalBytes)
+        // An idle keep-alive socket still references this closure
+        chunks.length = 0
+        finish(null, { statusCode, headers, body })
+      })
+
       res.on('error', (err) => {
         finish(err)
       })
-
-      // The body stays paused, and the timeout stops, while waiting for memory
-      clearTimeout(timer)
-      const remainingMs = deadline - Date.now()
-      void req.reserve(declaredLen ?? req.maxBytes).then(() => {
-        if (!pending) return
-        timer = setTimeout(onTimeout, remainingMs)
-
-        // With a declared length, fill one buffer so the body is never in memory twice
-        let whole = declaredLen === null ? null : Buffer.allocUnsafe(declaredLen)
-        let chunks: Buffer[] = []
-        let totalBytes = 0
-
-        res.on('data', (chunk: Buffer) => {
-          totalBytes += chunk.length
-          if (totalBytes > req.maxBytes) {
-            res.destroy()
-            finish(new PayloadTooLargeError(`Image exceeds ${req.maxBytes} byte limit`))
-            return
-          }
-          if (whole) chunk.copy(whole, totalBytes - chunk.length)
-          else chunks.push(chunk)
-        })
-
-        res.on('end', () => {
-          const body = whole ? whole.subarray(0, totalBytes) : Buffer.concat(chunks, totalBytes)
-          whole = null
-          chunks = []
-          finish(null, { statusCode, headers, body })
-        })
-      })
     })
 
-    const onTimeout = (): void => {
+    const timer = setTimeout(() => {
       clientReq.destroy(new Error('Remote image request timed out'))
-    }
-    const deadline = Date.now() + req.timeoutMs
-    let timer = setTimeout(onTimeout, req.timeoutMs)
+    }, req.timeoutMs)
 
     clientReq.on('error', (err) => {
       finish(err)
@@ -277,14 +249,9 @@ export function defaultHttpTransport(req: TransportRequest): Promise<TransportRe
 
 export class RemoteImageFetcher {
   private readonly cache = new Map<string, RemoteImageEntry>()
-  private readonly inflight = new Map<
-    string,
-    { download: RemoteDownload; promise: Promise<RemoteFetchOutcome> }
-  >()
-  private waiting: Array<{ download: RemoteDownload; bytes: number; grant: () => void }> = []
+  private readonly inflight = new Map<string, Promise<RemoteFetchOutcome>>()
   private cachedTotalBytes = 0
-  private reservedTotalBytes = 0
-  private idleTimer: ReturnType<typeof setTimeout> | undefined
+  private evictTimer: ReturnType<typeof setTimeout> | undefined
 
   private readonly dnsLookup: DnsLookupFn
   private readonly transport: HttpTransportFn
@@ -294,7 +261,6 @@ export class RemoteImageFetcher {
   private readonly cacheTtlMs: number
   private readonly cacheMaxBytes: number
   private readonly cacheMaxEntries: number
-  private readonly memoryMaxBytes: number
   private readonly transferIdleMs: number
 
   constructor(options: RemoteFetcherOptions = {}) {
@@ -306,40 +272,30 @@ export class RemoteImageFetcher {
     this.cacheTtlMs = options.cacheTtlMs ?? REMOTE_CACHE_TTL_MS
     this.cacheMaxBytes = options.cacheMaxBytes ?? REMOTE_CACHE_MAX_BYTES
     this.cacheMaxEntries = options.cacheMaxEntries ?? REMOTE_CACHE_MAX_ENTRIES
-    // Never below one image, or its download could wait forever
-    this.memoryMaxBytes = Math.max(options.memoryMaxBytes ?? REMOTE_MEMORY_MAX_BYTES, this.maxBytes)
     this.transferIdleMs = options.transferIdleMs ?? REMOTE_TRANSFER_IDLE_MS
   }
 
-  /** Forgets every cached image. Active transfers finish on the bytes they started with. */
   clearCache(): void {
-    for (const [key, entry] of this.cache) {
-      if (this.isInTransfer(entry)) entry.fetchedAt = -Infinity
-      else this.dropFromCache(key, entry)
-    }
-    this.admitWaiting()
+    this.cache.clear()
+    this.cachedTotalBytes = 0
   }
 
   private isInTransfer(entry: RemoteImageEntry): boolean {
-    return entry.transfers > 0 && performance.now() - entry.lastReadAt < this.transferIdleMs
-  }
-
-  private isExpired(entry: RemoteImageEntry): boolean {
-    return Date.now() - entry.fetchedAt > this.cacheTtlMs
-  }
-
-  private dropFromCache(key: string, entry: RemoteImageEntry): void {
-    this.cache.delete(key)
-    this.cachedTotalBytes -= entry.bytes.length
+    return performance.now() - entry.lastReadAt < this.transferIdleMs
   }
 
   private getFromCache(key: string, offset: number): RemoteImageEntry | null {
     const entry = this.cache.get(key)
+    if (!entry) return null
     // Freshness is decided when a transfer starts, not again for each of its chunks
-    if (!entry || (offset === 0 && this.isExpired(entry))) return null
-
-    const active = this.isInTransfer(entry) ? entry.transfers : 0
-    entry.transfers = offset === 0 ? active + 1 : Math.max(active, 1)
+    if (offset === 0 && Date.now() - entry.fetchedAt > this.cacheTtlMs) {
+      if (!this.isInTransfer(entry)) {
+        this.cache.delete(key)
+        this.cachedTotalBytes = Math.max(0, this.cachedTotalBytes - entry.bytes.length)
+      }
+      return null
+    }
+    if (offset === 0) entry.transfers++
     entry.lastReadAt = performance.now()
     // Refresh LRU recency
     this.cache.delete(key)
@@ -350,72 +306,48 @@ export class RemoteImageFetcher {
   private putInCache(key: string, entry: RemoteImageEntry): void {
     const existing = this.cache.get(key)
     if (existing) {
-      // Readers of the same version carry on; readers of an older one restart from offset 0
-      if (existing.etag === entry.etag && this.isInTransfer(existing)) {
-        entry.transfers += existing.transfers
-      }
-      this.dropFromCache(key, existing)
+      this.cachedTotalBytes = Math.max(0, this.cachedTotalBytes - existing.bytes.length)
+      this.cache.delete(key)
     }
     this.cache.set(key, entry)
     this.cachedTotalBytes += entry.bytes.length
+    this.evict()
   }
 
-  /** Evicts idle entries, expired then least recently used, until the limits hold. */
-  private makeRoom(incomingBytes: number): boolean {
-    const fits = (): boolean =>
-      this.cachedTotalBytes + this.reservedTotalBytes + incomingBytes <= this.memoryMaxBytes
-
+  /** Brings the cache back within its limits. Images in transfer stay and do not use up the bytes. */
+  private evict(): void {
+    // Purge expired entries first
+    const now = Date.now()
     let idleBytes = 0
-    for (const [key, entry] of this.cache) {
-      if (this.isInTransfer(entry)) continue
-      if (this.isExpired(entry)) this.dropFromCache(key, entry)
-      else idleBytes += entry.bytes.length
-    }
-    for (const [key, entry] of this.cache) {
-      if (idleBytes <= this.cacheMaxBytes && this.cache.size <= this.cacheMaxEntries && fits()) break
-      if (this.isInTransfer(entry)) continue
-      this.dropFromCache(key, entry)
-      idleBytes -= entry.bytes.length
-    }
-    return fits()
-  }
-
-  private reserve(download: RemoteDownload, bytes: number): Promise<void> {
-    return new Promise((grant) => {
-      this.waiting.push({ download, bytes, grant })
-      this.admitWaiting()
-    })
-  }
-
-  /**
-   * Grants waiting reservations in order. Whoever holds memory never waits for more, and either
-   * finishes, times out or goes idle, so the queue always moves.
-   */
-  private admitWaiting(): void {
-    this.makeRoom(0)
-    while (this.waiting.length > 0 && this.makeRoom(this.waiting[0].bytes)) {
-      const { download, bytes, grant } = this.waiting.shift()!
-      download.reservedBytes += bytes
-      this.reservedTotalBytes += bytes
-      grant()
-    }
-
-    // An abandoned transfer sends no signal, so look again when the next one could go idle
-    clearTimeout(this.idleTimer)
-    let nextIdleAt = Infinity
-    for (const entry of this.cache.values()) {
-      if (this.isInTransfer(entry)) {
-        nextIdleAt = Math.min(nextIdleAt, entry.lastReadAt + this.transferIdleMs)
+    for (const [k, v] of this.cache) {
+      if (this.isInTransfer(v)) continue
+      if (now - v.fetchedAt > this.cacheTtlMs) {
+        this.cache.delete(k)
+        this.cachedTotalBytes = Math.max(0, this.cachedTotalBytes - v.bytes.length)
+      } else {
+        idleBytes += v.bytes.length
       }
     }
-    if (nextIdleAt !== Infinity) {
-      this.idleTimer = setTimeout(() => this.admitWaiting(), nextIdleAt - performance.now() + 1)
+
+    // Evict LRU entries until within budget
+    for (const [k, v] of this.cache) {
+      if (this.cache.size <= this.cacheMaxEntries && idleBytes <= this.cacheMaxBytes) break
+      if (this.isInTransfer(v)) continue
+      idleBytes -= v.bytes.length
+      this.cache.delete(k)
+      this.cachedTotalBytes = Math.max(0, this.cachedTotalBytes - v.bytes.length)
+    }
+
+    // An abandoned transfer sends no signal, so look again once it would count as one
+    clearTimeout(this.evictTimer)
+    if (this.cachedTotalBytes > this.cacheMaxBytes) {
+      this.evictTimer = setTimeout(() => this.evict(), this.transferIdleMs)
     }
   }
 
   /**
-   * Returns the image for one chunk request. Offset 0 starts a transfer, which keeps the image in
-   * memory until `endTransfer` or until no chunk is requested for `transferIdleMs`.
+   * Returns the image for one chunk request. Offset 0 starts a transfer, which keeps the image
+   * cached until `endTransfer` or until no chunk is requested for `transferIdleMs`.
    */
   async fetch(rawUrl: string, offset = 0): Promise<RemoteFetchOutcome> {
     const initialCheck = validateRemoteUrl(rawUrl)
@@ -429,54 +361,39 @@ export class RemoteImageFetcher {
       return { ok: true, entry: cached }
     }
 
-    const existingInflight = this.inflight.get(cacheKey)
-    if (existingInflight) {
-      existingInflight.download.readers++
-      return existingInflight.promise
+    let download = this.inflight.get(cacheKey)
+    if (!download) {
+      download = this.fetchUncached(initialCheck.url)
+        .then((outcome) => {
+          if (outcome.ok) {
+            this.putInCache(cacheKey, outcome.entry)
+          }
+          return outcome
+        })
+        .finally(() => {
+          this.inflight.delete(cacheKey)
+        })
+      this.inflight.set(cacheKey, download)
     }
 
-    const download: RemoteDownload = { readers: 1, reservedBytes: 0 }
-    const promise = this.runDownload(cacheKey, initialCheck.url, download)
-    this.inflight.set(cacheKey, { download, promise })
-    return promise
+    const outcome = await download
+    if (outcome.ok) {
+      outcome.entry.transfers++
+      outcome.entry.lastReadAt = performance.now()
+    }
+    return outcome
   }
 
   endTransfer(entry: RemoteImageEntry): void {
-    entry.transfers = Math.max(0, entry.transfers - 1)
-    if (entry.transfers === 0) this.admitWaiting()
-  }
-
-  private async runDownload(
-    cacheKey: string,
-    url: URL,
-    download: RemoteDownload
-  ): Promise<RemoteFetchOutcome> {
-    let entry: RemoteImageEntry | null = null
-    try {
-      const outcome = await this.fetchUncached(url, (bytes) => this.reserve(download, bytes))
-      if (outcome.ok) {
-        // Injected transports may not reserve
-        if (download.reservedBytes === 0) await this.reserve(download, outcome.entry.bytes.length)
-        entry = outcome.entry
-      }
-      return outcome
-    } finally {
-      this.inflight.delete(cacheKey)
-      this.waiting = this.waiting.filter((w) => w.download !== download)
-      this.reservedTotalBytes -= download.reservedBytes
-      if (entry) {
-        entry.transfers = download.readers
-        entry.lastReadAt = performance.now()
-        this.putInCache(cacheKey, entry)
-      }
-      this.admitWaiting()
+    entry.transfers--
+    if (entry.transfers <= 0) {
+      entry.transfers = 0
+      entry.lastReadAt = -Infinity
+      this.evict()
     }
   }
 
-  private async fetchUncached(
-    startUrl: URL,
-    reserve: (bytes: number) => Promise<void>
-  ): Promise<RemoteFetchOutcome> {
+  private async fetchUncached(startUrl: URL): Promise<RemoteFetchOutcome> {
     let currentUrl = startUrl
     const deadline = Date.now() + this.timeoutMs
 
@@ -519,8 +436,7 @@ export class RemoteImageFetcher {
           url: currentUrl,
           resolvedAddress: addresses[0],
           timeoutMs: remainingMs,
-          maxBytes: this.maxBytes,
-          reserve
+          maxBytes: this.maxBytes
         })
       } catch (err) {
         if (err instanceof PayloadTooLargeError) {
@@ -587,7 +503,7 @@ export class RemoteImageFetcher {
           etag,
           fetchedAt: Date.now(),
           transfers: 0,
-          lastReadAt: 0
+          lastReadAt: performance.now()
         }
       }
     }
