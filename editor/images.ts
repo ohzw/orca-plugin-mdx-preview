@@ -16,6 +16,8 @@ export interface CachedBlobEntry {
   etag: string
   mime: string
   size: number
+  /** Original bytes of an SVG that was given theme colours, kept to recolour it on a theme switch. */
+  svgBytes?: Uint8Array
 }
 
 export interface ImageWorkerBridge {
@@ -496,7 +498,7 @@ export function prepareSvgBlobBytes(bytes: Uint8Array, tokens: SvgThemeTokens): 
 export interface DocumentImageLoader {
   hydrate(container: HTMLElement, sourceText: string, options?: { forceRelocate?: boolean }): Promise<void>
   onSettingsChanged(): void
-  onThemeChanged(): void
+  onThemeChanged(container: HTMLElement): void
   dispose(): void
   /** Exposed for inspection in tests. */
   readonly lastLocation: LocateOutput | null
@@ -560,10 +562,10 @@ export function createDocumentImageLoader(options: ImageLoaderOptions = {}): Doc
     for (const [src, figs] of groupedBySrc) {
       const cached = blobCache.get(src)
       for (const fig of figs) {
-        if (cached) {
-          applyLoadedImage(fig, cached.blobUrl)
-        } else {
+        if (!cached) {
           applyLoadingState(fig)
+        } else if (fig.dataset.mdxImage !== 'loaded') {
+          applyLoadedImage(fig, cached.blobUrl)
         }
       }
     }
@@ -636,7 +638,8 @@ export function createDocumentImageLoader(options: ImageLoaderOptions = {}): Doc
           blobUrl: nextUrl,
           etag: outcome.etag,
           mime: outcome.mime,
-          size: outcome.size
+          size: outcome.size,
+          svgBytes: blobBytes === outcome.bytes ? undefined : outcome.bytes
         })
         for (const fig of figs) {
           applyLoadedImage(fig, nextUrl)
@@ -659,20 +662,30 @@ export function createDocumentImageLoader(options: ImageLoaderOptions = {}): Doc
     }
   }
 
+  // Blobs stay until the next hydrate gets an answer, so visible images do not flash.
   const onSettingsChanged = (): void => {
     lastLocatedHash = null
-    for (const entry of blobCache.values()) {
-      revokeUrl(entry.blobUrl)
-    }
-    blobCache.clear()
   }
 
-  const onThemeChanged = (): void => {
-    for (const [src, entry] of blobCache) {
-      if (entry.mime === 'image/svg+xml') {
-        revokeUrl(entry.blobUrl)
-        blobCache.delete(src)
-      }
+  // Entries are updated in place because a running hydrate may still hold them.
+  const onThemeChanged = (container: HTMLElement): void => {
+    const renewed = new Map<string, string>()
+    let tokens: SvgThemeTokens | undefined
+    for (const entry of blobCache.values()) {
+      if (!entry.svgBytes) continue
+      tokens ??= readCurrentSvgThemeTokens()
+      const blob = new Blob([prepareSvgBlobBytes(entry.svgBytes, tokens)], { type: entry.mime })
+      const nextUrl = createUrl(blob)
+      renewed.set(entry.blobUrl, nextUrl)
+      entry.blobUrl = nextUrl
+    }
+    if (renewed.size === 0) return
+    for (const img of container.querySelectorAll<HTMLImageElement>('img.mdx-image')) {
+      const nextUrl = renewed.get(img.src)
+      if (nextUrl) img.src = nextUrl
+    }
+    for (const url of renewed.keys()) {
+      revokeUrl(url)
     }
   }
 

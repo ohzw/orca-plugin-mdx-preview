@@ -257,4 +257,165 @@ describe('editor chunked image fetcher', () => {
       ;(globalThis as unknown as { document: unknown }).document = prevDocument
     }
   })
+
+  describe('refreshing an article that stays in the page', () => {
+    const themedSvg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="var(--muted)"/></svg>'
+
+    const deferred = () => {
+      let resolve = () => {}
+      const promise = new Promise<void>((done) => {
+        resolve = done
+      })
+      return { promise, resolve }
+    }
+
+    /** A page of figures, plus a record of which blob URLs exist and what they contain. */
+    const setup = (srcs: string[], bridge: Partial<ImageWorkerBridge> = {}) => {
+      const blobs = new Map<string, Blob>()
+      const revokedWhileShown: string[] = []
+      const state = { requests: 0, blobSeq: 0 }
+      const figures = srcs.map((src) => ({
+        dataset: { mdxImage: 'pending', imageSrc: src, imageAlt: '', imageTitle: '' },
+        className: '',
+        classList: { add() {} },
+        querySelector: () => ({ textContent: '', hidden: true }),
+        children: [] as { src: string }[],
+        replaceChildren(...nodes: { src: string }[]) {
+          this.children = nodes
+        }
+      }))
+      const shownImages = () => figures.flatMap((fig) => fig.children)
+      const container = {
+        querySelectorAll: (sel: string) => (sel.startsWith('figure') ? figures : shownImages())
+      } as unknown as HTMLElement
+      const loader = createDocumentImageLoader({
+        bridge: {
+          locate: async () => ({ files: [], root: null }),
+          fetchImage: async (input) => {
+            state.requests++
+            if (input.etag === `etag-${input.src}`) return { status: 'unchanged', etag: input.etag }
+            const isSvg = input.src.endsWith('.svg')
+            const body = isSvg ? themedSvg : 'png'
+            return {
+              status: 'data',
+              mime: isSvg ? 'image/svg+xml' : 'image/png',
+              size: body.length,
+              etag: `etag-${input.src}`,
+              offset: 0,
+              data: Buffer.from(body).toString('base64'),
+              done: true
+            }
+          },
+          ...bridge
+        },
+        createObjectURL: (blob) => {
+          const url = `blob:test-${++state.blobSeq}`
+          blobs.set(url, blob)
+          return url
+        },
+        revokeObjectURL: (url) => {
+          if (shownImages().some((img) => img.src === url)) revokedWhileShown.push(url)
+          blobs.delete(url)
+        }
+      })
+      const schemeOf = async (index: number) =>
+        /color-scheme:(\w+)/.exec((await blobs.get(figures[index].children[0].src)?.text()) ?? '')?.[1]
+      return { loader, container, figures, blobs, revokedWhileShown, state, schemeOf }
+    }
+
+    const withDocument = async (run: (setTheme: (theme: string) => void) => Promise<void>) => {
+      const prevDocument = globalThis.document
+      const documentElement = { dataset: { theme: 'light' } }
+      ;(globalThis as unknown as { document: unknown }).document = {
+        documentElement,
+        createElement: () => ({})
+      }
+      try {
+        await run((theme) => {
+          documentElement.dataset.theme = theme
+        })
+      } finally {
+        ;(globalThis as unknown as { document: unknown }).document = prevDocument
+      }
+    }
+
+    test('a theme switch recolours shown SVGs without the worker and leaves other images alone', () =>
+      withDocument(async (setTheme) => {
+        const page = setup(['./a.svg', './b.png', './a.svg'])
+        await page.loader.hydrate(page.container, 'doc')
+        const pngUrl = page.figures[1].children[0].src
+        const requests = page.state.requests
+        assert.equal(await page.schemeOf(0), 'light')
+
+        setTheme('dark')
+        page.loader.onThemeChanged(page.container)
+
+        assert.equal(await page.schemeOf(0), 'dark')
+        assert.equal(await page.schemeOf(2), 'dark')
+        assert.equal(page.figures[1].children[0].src, pngUrl)
+        assert.ok(page.blobs.has(pngUrl))
+        assert.equal(page.state.requests, requests)
+        assert.deepEqual(page.revokedWhileShown, [])
+        assert.equal(page.blobs.size, 2)
+      }))
+
+    test('a theme switch during a running hydrate ends in the new colours and leaks no blob', () =>
+      withDocument(async (setTheme) => {
+        let started = deferred()
+        let answer = deferred()
+        let version = 0
+        const page = setup(['./a.svg'], {
+          // Every answer has a new etag, as if the file changed on disk.
+          fetchImage: async () => {
+            started.resolve()
+            await answer.promise
+            return {
+              status: 'data',
+              mime: 'image/svg+xml',
+              size: themedSvg.length,
+              etag: `v${++version}`,
+              offset: 0,
+              data: Buffer.from(themedSvg).toString('base64'),
+              done: true
+            }
+          }
+        })
+
+        const firstLoad = page.loader.hydrate(page.container, 'doc')
+        await started.promise
+        setTheme('dark')
+        page.loader.onThemeChanged(page.container)
+        answer.resolve()
+        await firstLoad
+        assert.equal(await page.schemeOf(0), 'dark')
+
+        // Now the running hydrate already holds a cached blob that the switch replaces.
+        started = deferred()
+        answer = deferred()
+        const reload = page.loader.hydrate(page.container, 'doc')
+        await started.promise
+        setTheme('light')
+        page.loader.onThemeChanged(page.container)
+        assert.equal(await page.schemeOf(0), 'light')
+        answer.resolve()
+        await reload
+        assert.equal(await page.schemeOf(0), 'light')
+        assert.equal(page.blobs.size, 1)
+      }))
+
+    test('a settings change keeps loaded images on screen until the worker answers', () =>
+      withDocument(async () => {
+        const page = setup(['./b.png'])
+        await page.loader.hydrate(page.container, 'doc')
+        const img = page.figures[0].children[0]
+
+        page.loader.onSettingsChanged()
+        const rehydrated = page.loader.hydrate(page.container, 'doc')
+        assert.equal(page.figures[0].dataset.mdxImage, 'loaded')
+        assert.ok(page.blobs.has(img.src))
+        await rehydrated
+        assert.equal(page.figures[0].children[0], img)
+        assert.deepEqual(page.revokedWhileShown, [])
+      }))
+  })
 })
