@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -125,7 +126,7 @@ function collectAllowedCanonicalRoots(deps: ResolveImageDeps): string[] {
 async function resolveBySuffixFallback(
   decodedPath: string,
   locatedRoot: string | null,
-  hintPaths: string[] | undefined,
+  input: ImageRequestInput,
   deps: ResolveImageDeps,
   allowedCanonicalRoots: readonly string[]
 ): Promise<{ realPath: string; root: string } | null> {
@@ -134,7 +135,7 @@ async function resolveBySuffixFallback(
   const suffixNfcLower = suffixNfc.toLowerCase()
   const homedir = deps.homedir ?? os.homedir()
 
-  const hintSuffixes = (hintPaths ?? [])
+  const hintSuffixes = (input.hintPaths ?? [])
     .filter((h) => typeof h === 'string' && !/^https?:\/\//i.test(h))
     .map((h) => normalizeSuffixNfc(h))
     .filter((h) => h.length > 0)
@@ -156,6 +157,9 @@ async function resolveBySuffixFallback(
       pushUnique(highTierPaths, r.path)
     }
   }
+  // Registered roots that the document or the user points at. A failed search does not delay finding files in
+  // these. The scope of an unregistered document is left out: it can be the parent of every project.
+  const nearPaths = highTierPaths.filter((p) => deps.roots.canonicalPaths.includes(p))
   for (const s of deps.dynamicScopes ?? []) {
     pushUnique(highTierPaths, s)
   }
@@ -225,7 +229,33 @@ async function resolveBySuffixFallback(
     return null
   }
 
-  return (await searchTier(highTierPaths)) ?? (await searchTier(lowTierPaths))
+  const nearPathsHoldFile = async (): Promise<boolean> => {
+    for (const rootDir of nearPaths) {
+      const { images } = await deps.indexer.getIndex(rootDir)
+      for (const img of images) {
+        if (
+          matchesDirectoryBoundarySuffix(img.relPosixNfcLower, suffixNfcLower) &&
+          (await validateContainedFile(img.absPath, allowedCanonicalRoots))
+        ) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  // Everything a failed search depends on, so a new root or a moved document is searched at once.
+  // Hashed because the frame controls the length of the link and of the paths.
+  const searchKey = createHash('sha256')
+    .update(
+      JSON.stringify([suffixNfc, locatedRoot, input.docFiles, [...allowedCanonicalRoots].sort()])
+    )
+    .digest('base64')
+  if (deps.indexer.isSearchOnHold(searchKey) && !(await nearPathsHoldFile())) return null
+
+  const found = (await searchTier(highTierPaths)) ?? (await searchTier(lowTierPaths))
+  deps.indexer.recordSearch(searchKey, found !== null)
+  return found
 }
 
 async function resolveLocalImageFile(
@@ -326,7 +356,7 @@ async function resolveLocalImageFile(
   const fallback = await resolveBySuffixFallback(
     decodedPath,
     validLocatedRoot,
-    input.hintPaths,
+    input,
     deps,
     allowedCanonicalRoots
   )
