@@ -4,6 +4,8 @@ import { canonicalRealpath, hasSensitiveSegment, isAbsoluteCrossPlatform } from 
 
 export const MRU_STORAGE_KEY = 'mdx.recentDirs.v1'
 export const MAX_MRU_ENTRIES = 20
+/** How long list() reuses a folder check. Served files are still resolved and contained one by one. */
+export const MRU_CHECK_TTL_MS = 5_000
 
 export interface MruDirectoryEntry {
   /** Directory directly containing a previously located .mdx/.md file. */
@@ -11,6 +13,14 @@ export interface MruDirectoryEntry {
   /** Bounded scope root computed for that directory (for relative `../` sibling lookups). */
   scopeRoot: string
   updatedAt: number
+}
+
+type VerifiedPaths = Pick<MruDirectoryEntry, 'dir' | 'scopeRoot'>
+
+/** record() always stores a new object, so a check of an older one can never prune a newer record. */
+interface StoredEntry extends MruDirectoryEntry {
+  /** Latest folder check; `checkedAt` is null while it is still running. */
+  check?: { paths: Promise<VerifiedPaths | null>; checkedAt: number | null }
 }
 
 function parseStoredEntries(raw: unknown): MruDirectoryEntry[] {
@@ -53,9 +63,38 @@ async function isExistingDirectory(dirPath: string): Promise<string | null> {
   }
 }
 
+async function verifyPaths(dir: string, scopeRoot: string): Promise<VerifiedPaths | null> {
+  const dirCheck = isExistingDirectory(dir)
+  const [realDir, realScope] = await Promise.all([
+    dirCheck,
+    scopeRoot === dir ? dirCheck : isExistingDirectory(scopeRoot)
+  ])
+  return realDir && realScope ? { dir: realDir, scopeRoot: realScope } : null
+}
+
+/** Joins a running check, reuses a recent one, or starts a new one. */
+function verifyEntry(entry: StoredEntry): Promise<VerifiedPaths | null> {
+  if (entry.check) {
+    const { paths, checkedAt } = entry.check
+    if (checkedAt === null) return paths
+    const age = Date.now() - checkedAt
+    // A negative age means the clock went backwards: check again
+    if (age >= 0 && age < MRU_CHECK_TTL_MS) return paths
+  }
+  const check: NonNullable<StoredEntry['check']> = {
+    paths: verifyPaths(entry.dir, entry.scopeRoot).then((paths) => {
+      check.checkedAt = Date.now()
+      return paths
+    }),
+    checkedAt: null
+  }
+  entry.check = check
+  return check.paths
+}
+
 export class RecentDirectoriesStore {
-  private entries: MruDirectoryEntry[] = []
-  private loaded = false
+  private entries: StoredEntry[] = []
+  private loading: Promise<void> | null = null
   private readonly storage: Pick<OrcaWorkerApi['storage'], 'get' | 'set'> | null
   private readonly maxEntries: number
 
@@ -67,9 +106,11 @@ export class RecentDirectoriesStore {
     this.maxEntries = maxEntries
   }
 
-  private async ensureLoaded(): Promise<void> {
-    if (this.loaded) return
-    this.loaded = true
+  private ensureLoaded(): Promise<void> {
+    return (this.loading ??= this.load())
+  }
+
+  private async load(): Promise<void> {
     if (!this.storage) return
     try {
       const stored = await this.storage.get(MRU_STORAGE_KEY)
@@ -98,22 +139,20 @@ export class RecentDirectoriesStore {
   /** Returns verified existing MRU directories (most recently used first). */
   async list(): Promise<MruDirectoryEntry[]> {
     await this.ensureLoaded()
-    if (this.entries.length === 0) return []
+    // Copy: record() may reorder this.entries while the checks run
+    const entries = [...this.entries]
+    const verified = await Promise.all(entries.map(verifyEntry))
 
     const valid: MruDirectoryEntry[] = []
-    let pruned = false
-    for (const entry of this.entries) {
-      const realDir = await isExistingDirectory(entry.dir)
-      const realScope = await isExistingDirectory(entry.scopeRoot)
-      if (!realDir || !realScope) {
-        pruned = true
-        continue
-      }
-      valid.push({ dir: realDir, scopeRoot: realScope, updatedAt: entry.updatedAt })
-    }
+    const missing = new Set<StoredEntry>()
+    entries.forEach((entry, i) => {
+      const paths = verified[i]
+      if (paths) valid.push({ ...paths, updatedAt: entry.updatedAt })
+      else missing.add(entry)
+    })
 
-    if (pruned) {
-      this.entries = valid
+    if (this.entries.some((e) => missing.has(e))) {
+      this.entries = this.entries.filter((e) => !missing.has(e))
       void this.persist()
     }
     return valid
@@ -127,19 +166,23 @@ export class RecentDirectoriesStore {
     let changed = false
     const now = Date.now()
     for (const item of items) {
-      const realDir = await isExistingDirectory(item.dir)
-      const realScope = await isExistingDirectory(item.scopeRoot)
-      if (!realDir || !realScope) continue
+      const paths = await verifyPaths(item.dir, item.scopeRoot)
+      if (!paths) continue
 
-      const existingIdx = this.entries.findIndex((e) => e.dir === realDir)
-      if (existingIdx === 0 && this.entries[0].scopeRoot === realScope) {
-        this.entries[0].updatedAt = now
+      const entry: StoredEntry = {
+        ...paths,
+        updatedAt: now,
+        check: { paths: Promise.resolve(paths), checkedAt: now }
+      }
+      const existingIdx = this.entries.findIndex((e) => e.dir === paths.dir)
+      if (existingIdx === 0 && this.entries[0].scopeRoot === paths.scopeRoot) {
+        this.entries[0] = entry
         continue
       }
       if (existingIdx >= 0) {
         this.entries.splice(existingIdx, 1)
       }
-      this.entries.unshift({ dir: realDir, scopeRoot: realScope, updatedAt: now })
+      this.entries.unshift(entry)
       changed = true
     }
 
