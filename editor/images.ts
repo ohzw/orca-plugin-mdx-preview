@@ -332,20 +332,46 @@ function applyLoadedImage(figure: HTMLElement, blobUrl: string): void {
   }
 }
 
-async function runWithConcurrency<T>(
-  items: readonly T[],
+/**
+ * Runs `worker` for every image source, with `limit` slots for local files and `limit` for remote
+ * images, so a host that does not answer never delays local files. A free remote slot goes to the
+ * host with the fewest running requests, so one silent host cannot hold every slot while other hosts
+ * have images left. More slots would not be safe: on a slow connection the downloads would share the
+ * bandwidth and all time out.
+ */
+async function runWithConcurrency(
+  srcs: readonly string[],
   limit: number,
-  worker: (item: T) => Promise<void>
+  worker: (src: string) => Promise<void>
 ): Promise<void> {
-  if (items.length === 0) return
-  let nextIndex = 0
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (nextIndex < items.length) {
-      const idx = nextIndex++
-      await worker(items[idx])
+  // Not `new URL`, which throws on malformed sources; local files have no host
+  const items = srcs.map((src) => ({
+    src,
+    host: /^https?:\/\/([^/?#\\]*)/i.exec(src)?.[1].toLowerCase()
+  }))
+  const running = new Map<string | undefined, number>()
+  const runningOn = (host: string | undefined): number => running.get(host) ?? 0
+
+  const runSlot = async (queue: typeof items): Promise<void> => {
+    while (queue.length > 0) {
+      let next = 0
+      for (let i = 1; i < queue.length; i++) {
+        if (runningOn(queue[i].host) < runningOn(queue[next].host)) next = i
+      }
+      const [{ src, host }] = queue.splice(next, 1)
+      running.set(host, runningOn(host) + 1)
+      await worker(src)
+      running.set(host, runningOn(host) - 1)
     }
-  })
-  await Promise.all(workers)
+  }
+
+  const local = items.filter(({ host }) => host === undefined)
+  const remote = items.filter(({ host }) => host !== undefined)
+  await Promise.all(
+    [local, remote].flatMap((queue) =>
+      Array.from({ length: Math.min(limit, queue.length) }, () => runSlot(queue))
+    )
+  )
 }
 
 export interface SvgThemeTokens {
