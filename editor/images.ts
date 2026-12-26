@@ -66,12 +66,14 @@ export type FetchChunkedOutcome =
 
 /**
  * Fetches an image sequentially in chunks via the worker bridge.
- * Retries once from offset 0 if the file's etag changes mid-transfer.
+ * Retries once from offset 0 if the file changes mid-transfer. Rejects when that gives no answer
+ * about the image, or when `isStale` says that the result is no longer needed.
  */
 export async function fetchImageChunked(
   bridge: ImageWorkerBridge,
   baseInput: Omit<ImageRequestInput, 'offset'>,
-  cachedEtag?: string
+  cachedEtag?: string,
+  isStale: () => boolean = () => false
 ): Promise<FetchChunkedOutcome> {
   for (let attempt = 0; attempt < 2; attempt++) {
     let offset = 0
@@ -89,6 +91,7 @@ export async function fetchImageChunked(
       if (offset === 0 && cachedEtag) {
         payload.etag = cachedEtag
       }
+      if (isStale()) throw new Error('Superseded by a newer update')
       const response = await bridge.fetchImage(payload)
 
       if (response.status === 'unchanged') {
@@ -96,6 +99,11 @@ export async function fetchImageChunked(
       }
 
       if (response.status === 'missing') {
+        if (offset > 0) {
+          // The file may only have become smaller than this offset, so ask again from offset 0
+          restarted = true
+          break
+        }
         return { status: 'missing', reason: response.reason, message: response.message }
       }
 
@@ -144,7 +152,35 @@ export async function fetchImageChunked(
     if (!restarted) break
   }
 
-  return { status: 'missing', reason: 'fetch-error', message: 'Image changed during transfer' }
+  throw new Error('Image changed during transfer')
+}
+
+/**
+ * Orca allows a preview 120 messages per 10 s and refuses the others. This sends a refused request
+ * again when Orca says it may, unless a newer update has started. A request that failed because the
+ * worker stopped is sent once more, which starts the worker again.
+ */
+function withRetries(bridge: ImageWorkerBridge, currentUpdate: () => number): ImageWorkerBridge {
+  const send = async <T>(request: () => Promise<T>): Promise<T> => {
+    const update = currentUpdate()
+    let retriedStop = false
+    while (true) {
+      try {
+        return await request()
+      } catch (error) {
+        const { code, retryAfterMs } = error as { code?: string; retryAfterMs?: number }
+        if (code === 'unavailable' && !retriedStop) retriedStop = true
+        else if (code !== 'rate_limited') throw error
+        const delay = Math.min(Math.max(retryAfterMs || 1_000, 50), 10_000)
+        await new Promise((resolve) => setTimeout(resolve, delay))
+        if (update !== currentUpdate()) throw error
+      }
+    }
+  }
+  return {
+    locate: (input) => send(() => bridge.locate(input)),
+    fetchImage: (input) => send(() => bridge.fetchImage(input))
+  }
 }
 
 function createDefaultBridge(): ImageWorkerBridge | null {
@@ -503,7 +539,8 @@ export interface DocumentImageLoader {
 }
 
 export function createDocumentImageLoader(options: ImageLoaderOptions = {}): DocumentImageLoader {
-  const bridge = options.bridge ?? createDefaultBridge()
+  const directBridge = options.bridge ?? createDefaultBridge()
+  const bridge = directBridge && withRetries(directBridge, () => generation)
   const createUrl = options.createObjectURL ?? ((blob: Blob) => URL.createObjectURL(blob))
   const revokeUrl = options.revokeObjectURL ?? ((url: string) => URL.revokeObjectURL(url))
   const concurrency = Math.max(1, options.concurrency ?? MAX_CONCURRENT_IMAGES)
@@ -512,6 +549,7 @@ export function createDocumentImageLoader(options: ImageLoaderOptions = {}): Doc
   let lastLocation: LocateOutput | null = null
   let lastLocatedHash: string | null = null
   const blobCache = new Map<string, CachedBlobEntry>()
+  const failedSrcs = new Set<string>()
 
   const revokeUnusedBlobs = (activeSrcs: Set<string>): void => {
     for (const [src, entry] of blobCache) {
@@ -589,7 +627,10 @@ export function createDocumentImageLoader(options: ImageLoaderOptions = {}): Doc
     const localHintPaths = Array.from(activeSrcs).filter((s) => !/^https?:\/\//i.test(s))
 
     // Stage 2: Fetch each unique image in chunks with concurrency limit
-    const uniqueSrcs = Array.from(groupedBySrc.keys())
+    // New images go before those already shown, which are only checked for changes. An image that
+    // failed before keeps its place, because its host may not answer and would delay the checks.
+    const isNew = (src: string): boolean => !blobCache.has(src) && !failedSrcs.has(src)
+    const uniqueSrcs = Array.from(activeSrcs).sort((a, b) => Number(isNew(b)) - Number(isNew(a)))
     await runWithConcurrency(uniqueSrcs, concurrency, async (src) => {
       if (currentGen !== generation) return
       const figs = groupedBySrc.get(src) ?? []
@@ -605,11 +646,15 @@ export function createDocumentImageLoader(options: ImageLoaderOptions = {}): Doc
             root,
             hintPaths: localHintPaths
           },
-          existing?.etag
+          existing?.etag,
+          () => currentGen !== generation
         )
       } catch {
+        // Without an answer from the worker, an image that is already shown stays
+        if (existing || currentGen !== generation) return
         outcome = { status: 'missing', reason: 'fetch-error' }
       }
+      if (outcome.status === 'missing') failedSrcs.add(src)
 
       if (currentGen !== generation) return
 
